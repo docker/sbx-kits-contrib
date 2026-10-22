@@ -1,0 +1,102 @@
+# syntax=docker/sandbox-kit:3
+# herdr (https://herdr.dev) as a MIXIN: herdr's static binary, the config the
+# herdr workload bakes and herdr's agent skill, in an overlay that lands on
+# another workload. `sbx run` still opens that workload's own command, a shell
+# or an agent; you start `herdr` from its shell.
+#
+# What this leaves to the workload, because only the kit that owns the
+# environment can carry it:
+#
+#   * the launch command. A composed mixin's ENTRYPOINT is ignored, so herdr
+#     cannot be what `sbx run` opens. The herdr workload is that kit.
+#   * sbx@1. It is workload-only: the identity and launch it vouches for are
+#     the workload's.
+#   * the environment. The herdr workload sets SHELL; here it is the
+#     workload's to set (see herdr-mixin.dockerfile).
+schemaVersion: "3"
+kind: mixin
+displayName: Herdr (mixin)
+description: herdr, a terminal multiplexer for coding agents, for another workload. Run `herdr` there.
+sourceUrl: https://github.com/herdrdev/herdr
+iconUrl: https://raw.githubusercontent.com/herdrdev/herdr/v0.9.5/assets/logo.png
+licenses: [Apache-2.0]
+
+# herdr's version, by reference: the `version` arg below, expanded at publish.
+# One value drives the download, the provide and the published tag.
+version: "${{ kit.args.version }}"
+
+# The same arg as the herdr workload's, with the same default. Bump it in both
+# kits together with HERDR_VERSION and the two SHA-256 ARGs in each recipe: the
+# build fails on a mismatch, by design. herdr's agent-detection rules are built
+# into the binary and the baked config turns off their refresh, so a bump is
+# also how detection gets updated.
+args:
+  version:
+    default: "0.9.5"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: herdr release to install (update the dockerfile's SHA-256 ARGs with it)
+    buildArg: HERDR_VERSION
+
+# What `requires: ["herdr"]` from another kit resolves against. The recipe
+# asserts the shipped binary reports this version, so the claim is checked.
+# The herdr workload provides the same name, and one name has one owner, so the
+# two kits never compose together: pick the workload when herdr should be what
+# `sbx run` opens, this mixin when another workload should be.
+provides: ["herdr@${{ kit.args.version }}"]
+
+# No requires. The binary is static, so it needs nothing from the base's libc,
+# and everything else it reaches for is the platform floor every workload
+# carries (SPEC-v3 §12): bash for the panes, git for worktrees, curl, and the
+# agent user at uid 1000 with its home at /home/agent, where the overlay puts
+# herdr's config. Agent integrations (`herdr integration install <agent>`) run
+# python3 hooks, but only once a user installs one; `requires` cannot say
+# "only then", and stating it would refuse every base without python3.
+
+# No credentials. herdr talks to nothing that needs one, and v3 gives each
+# (service, phase) one owner across a composed set, so a claim here would
+# contend with the agent kits herdr exists to run.
+
+capabilities:
+  # herdr's own agent skill: the guide `herdr --skill` prints, generated at
+  # build time from the pinned binary, so it always matches the CLI it
+  # describes. The runtime exposes it as `herdr` in every agent-skills@1
+  # directory a composed agent kit declares. Optional, because this kit
+  # declares no such directory itself: on a workload without one, it has
+  # nowhere to go.
+  - type: com.docker.sandbox/agent-skill@1
+    optional: true
+    config:
+      path: /opt/herdr-kit/skills/herdr
+
+  # Not declared:
+  #   long-running@1    one kit's request applies to the whole sandbox, so
+  #                     from here it would keep every workload this lands on
+  #                     running until `sbx stop`, an agent such as `claude`
+  #                     included, even when herdr is never started. When the
+  #                     sandbox stops is the workload's call. herdr's server
+  #                     and panes stop with it, and herdr restores its saved
+  #                     layout, with fresh shells, on the next start.
+  #   network-policy@1  herdr needs no egress. Its only automatic traffic is a
+  #                     version check and a refresh of its agent-detection
+  #                     rules, both against herdr.dev and both off in the
+  #                     baked config. With no policy, this kit allows nothing:
+  #                     herdr.dev is left out on purpose, so a check switched
+  #                     back on fails closed under a deny-all policy. The
+  #                     workload's own hosts, apt sources included, are its
+  #                     own to declare.
+  #   agent-context     the skill above carries herdr's guidance to every
+  #                     agent that reads skills; a context body would repeat
+  #                     it in every profile.
+  #   agent-skills@1    herdr reads no skills itself. The directories its
+  #                     panes' agents read belong to their kits.
+  #   agent-sessions@1  herdr is not an agent; it has no prompt mode for a
+  #                     harness to drive, and a mixin owns no launch argv.
+  #   lifecycle@1       herdr's config ships in the overlay (see
+  #                     herdr-mixin.dockerfile), so nothing runs or is written
+  #                     at create or start. Keep herdr's server out of startup
+  #                     hooks too: every pane inherits the environment the
+  #                     server starts with, and a hook runs without the
+  #                     session's proxy, CA and credential variables.
+  #   port@1, volume@1  herdr's server listens on a Unix socket in its config
+  #                     directory, and its state lives there too, in the
+  #                     sandbox's own filesystem, which a stop keeps.
