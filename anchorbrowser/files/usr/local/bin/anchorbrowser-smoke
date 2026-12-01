@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set -u
+
+API=https://api.anchorbrowser.io
+KEY="${ANCHORBROWSER_API_KEY:-}"
+TMP="$(mktemp -d)"
+SESSION_ID=""
+BEFORE=""
+PASS=0
+FAIL=0
+WARN=0
+
+ok()   { PASS=$((PASS + 1)); printf 'PASS  %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf 'FAIL  %s\n' "$1"; }
+warn() { WARN=$((WARN + 1)); printf 'WARN  %s\n' "$1"; }
+info() { printf 'INFO  %s\n' "$1"; }
+
+json() {
+  if command -v jq >/dev/null 2>&1; then
+    jq -r "$2 // empty" "$1" 2>/dev/null
+  else
+    python3 - "$1" "$2" <<'PY' 2>/dev/null
+import json, sys
+value = json.load(open(sys.argv[1]))
+for part in sys.argv[2].strip(".").split("."):
+    value = value.get(part) if isinstance(value, dict) else None
+if value is not None:
+    print(value)
+PY
+  fi
+}
+
+call() {
+  local method="$1" path="$2" out="$3"
+  shift 3
+  curl -sS -m 60 -o "$out" -w '%{http_code}' -X "$method" "$API$path" \
+    -H "anchor-api-key: $KEY" -H 'content-type: application/json' "$@" 2>"$TMP/curl.err"
+}
+
+running_sessions() {
+  local count
+  count=$(json "$1" .data.count)
+  [ -n "$count" ] || count=$(json "$1" .count)
+  printf '%s' "$count"
+}
+
+cleanup() {
+  local code after
+  if [ -n "$SESSION_ID" ]; then
+    code=$(call DELETE "/v1/sessions/$SESSION_ID" "$TMP/delete.json")
+    if [ "$code" = "200" ] || [ "$code" = "204" ]; then
+      ok "session ended (HTTP $code)"
+    else
+      bad "session $SESSION_ID was not ended (HTTP $code). End it by hand."
+    fi
+    call GET /v1/sessions/all/status "$TMP/after.json" >/dev/null
+    after=$(running_sessions "$TMP/after.json")
+    if [ -n "$BEFORE" ] && [ "$after" = "$BEFORE" ]; then
+      ok "running session count is back to $BEFORE"
+    else
+      warn "running session count is '${after:-unknown}', it was '${BEFORE:-unknown}' before the test"
+    fi
+  fi
+  rm -rf "$TMP"
+  printf '\n%d passed, %d failed, %d warnings\n' "$PASS" "$FAIL" "$WARN"
+  [ "$FAIL" -eq 0 ]
+  exit $?
+}
+trap cleanup EXIT
+
+if ! command -v curl >/dev/null 2>&1; then
+  bad "curl is not installed in this sandbox"
+  exit 1
+fi
+if ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  bad "need jq or python3 to read JSON"
+  exit 1
+fi
+
+SKILLS=/usr/share/anchorbrowser/skills
+if [ -r "$SKILLS/anchorbrowser/SKILL.md" ] && [ -r "$SKILLS/anchorbrowser-mcp/SKILL.md" ]; then
+  ok "skills are readable under $SKILLS"
+else
+  bad "skills are missing or unreadable under $SKILLS"
+fi
+
+if [ -n "$KEY" ]; then
+  ok "ANCHORBROWSER_API_KEY is set (value not shown)"
+else
+  bad "ANCHORBROWSER_API_KEY is empty. Run 'sbx secret set anchorbrowser' on the host and approve the kit's credential request."
+  exit 1
+fi
+
+code=$(call GET /v1/sessions/all/status "$TMP/before.json")
+BEFORE=$(running_sessions "$TMP/before.json")
+if [ "$code" = "200" ]; then
+  ok "API reachable and key accepted (HTTP 200, ${BEFORE:-?} sessions running)"
+else
+  bad "GET /v1/sessions/all/status returned HTTP $code: $(head -c 200 "$TMP/before.json" 2>/dev/null) $(head -c 200 "$TMP/curl.err" 2>/dev/null)"
+  exit 1
+fi
+
+start=$(date +%s)
+code=$(call POST /v1/sessions "$TMP/create.json" -d '{}')
+SESSION_ID=$(json "$TMP/create.json" .data.id)
+if [ "$code" = "200" ] && [ -n "$SESSION_ID" ]; then
+  ok "session created in $(($(date +%s) - start))s"
+else
+  bad "POST /v1/sessions returned HTTP $code: $(head -c 200 "$TMP/create.json" 2>/dev/null)"
+  exit 1
+fi
+
+CDP=$(json "$TMP/create.json" .data.cdp_url)
+if [ -z "$CDP" ]; then
+  warn "the create response has no cdp_url"
+else
+  case "$CDP" in
+    *"$KEY"*) info "cdp_url carries the placeholder key, so the real key stayed on the host" ;;
+    *apiKey=*) warn "cdp_url carries a key that is not the placeholder. The API returned a real key into the sandbox." ;;
+    *) info "cdp_url carries no apiKey parameter" ;;
+  esac
+  host=$(printf '%s' "$CDP" | sed -E 's#^[a-z]+://([^/?:]+).*#\1#')
+  ws_code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' --http1.1 \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: SGVsbG9BbmNob3JTbW9rZQ==' \
+    "$(printf '%s' "$CDP" | sed -E 's#^ws#http#')" 2>"$TMP/ws.err")
+  if [ "$ws_code" = "101" ]; then
+    ok "CDP websocket upgrade accepted on $host"
+  else
+    bad "CDP websocket on $host returned HTTP $ws_code: $(head -c 160 "$TMP/ws.err")"
+  fi
+fi
+
+code=$(call GET "/v1/sessions/$SESSION_ID" "$TMP/get.json")
+if [ "$code" = "200" ]; then
+  ok "session readable (HTTP 200)"
+else
+  bad "GET /v1/sessions/$SESSION_ID returned HTTP $code"
+fi
+
+mcp_code=$(curl -sS -m 30 -o "$TMP/mcp.txt" -w '%{http_code}' -X POST "$API/v1/mcp" \
+  -H "anchor-api-key: $KEY" -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"anchorbrowser-smoke","version":"0.1.0"}}}' 2>"$TMP/mcp.err")
+if [ "$mcp_code" = "200" ]; then
+  ok "hosted MCP initialize accepted (HTTP 200)"
+else
+  bad "hosted MCP initialize returned HTTP $mcp_code: $(head -c 200 "$TMP/mcp.txt" 2>/dev/null)"
+fi
+
+if [ "${ANCHORBROWSER_MCP:-all}" = "none" ]; then
+  info "MCP registration is turned off (mcp=none)"
+elif command -v claude >/dev/null 2>&1; then
+  if claude mcp list 2>/dev/null | grep -q '^anchor:'; then
+    ok "Anchor MCP servers are registered with claude"
+  else
+    warn "claude is installed but the anchor MCP server is not registered"
+  fi
+elif command -v codex >/dev/null 2>&1; then
+  if grep -qs '^\[mcp_servers\.anchor\]' "$HOME/.codex/config.toml"; then
+    ok "Anchor MCP servers are registered with codex"
+  else
+    warn "codex is installed but the anchor MCP server is not registered"
+  fi
+else
+  info "no agent with automatic MCP registration in this sandbox"
+fi

@@ -409,6 +409,7 @@ Buildable kits are listed by `scripts/discover-kits.sh`. Entries marked DHI cata
 | Kit | Requires | What it is |
 | --- | --- | --- |
 | [`aidlc-claude`](./aidlc-claude) | `claude-bedrock` | AWS AI-DLC starter: a pinned Bun and the aidlc-workflows Claude harness |
+| [`anchorbrowser`](./anchorbrowser) | — | Anchor cloud browsers: hosted MCP servers, skills and a proxy-managed API key |
 | [`claude-acp`](https://github.com/docker-hardened-images/catalog/tree/main/image/claude-acp) (DHI catalog) | `claude` | The Claude ACP adapter over stdio |
 | [`claude-bedrock-mixin`](./claude-bedrock-mixin) | `claude`, `deb/jq` | Claude Code on Amazon Bedrock with the AWS profile stored on the host |
 | [`claude-mem`](./claude-mem) | `claude` | Persistent memory across Claude Code sessions, in SQLite + FTS5 |
