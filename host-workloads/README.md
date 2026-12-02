@@ -28,7 +28,10 @@ The user approves every run, or every run of the sandbox at once.
 - List the names and read the attributes of files and folders anywhere on the
   host's fixed drives, where the host's Windows supports it, without reading
   their contents. Node, npm and Go need this to resolve paths.
-- Reach the network only through the sandbox's network policy.
+- Reach the network only through its own proxy, named in `HTTP_PROXY` and
+  `HTTPS_PROXY`, which applies the sandbox's network policy. Windows
+  PowerShell 5.1 and .NET Framework programs ignore those variables and need
+  the proxy passed explicitly; the agent guidance shows how.
 - Use the user's desktop, including the clipboard.
 
 The approval prompt says the same before each run.

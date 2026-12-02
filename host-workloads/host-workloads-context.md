@@ -17,8 +17,24 @@ What a run can do:
 - It writes only the workspace and a private home on the host, which is kept between runs.
 - It reads what Windows lets any app container read, such as system and program files, and the toolchains the host has: the folders on its PATH, those in toolchain variables such as `JAVA_HOME`, `GOROOT` or `NVM_HOME`, and rustup's home. It reads nothing else of the user's, such as their documents, unless a PATH entry points there.
 - Where the host supports it, it can list the names and read the attributes of files and folders anywhere on the host's fixed drives, but not read their contents.
-- It reaches the network only through this sandbox's network policy.
+- It reaches the network only through its own proxy, which applies this sandbox's network policy.
 - It may use the user's desktop, including the clipboard.
+
+How a run reaches the network:
+
+- The run's `HTTP_PROXY` and `HTTPS_PROXY` name its own proxy on the host. Don't pass this sandbox's proxy, `gateway.docker.internal`, to a host command: the host can't reach it.
+- `curl.exe`, PowerShell 7 (`pwsh`), `dotnet`, Go, Python and npm use those variables. In Windows PowerShell, write `curl.exe`: `curl` alone is `Invoke-WebRequest`.
+- Windows PowerShell 5.1 (`powershell.exe`) and .NET Framework programs ignore the variables and fail with "Unable to connect to the remote server", or with 407 when given the proxy URL alone. Use `curl.exe` or `pwsh`, or pass the proxy and its credential from a script in the workspace:
+
+  ```powershell
+  $p = [uri]$env:HTTPS_PROXY
+  $user, $pass = $p.UserInfo -split ':', 2
+  $cred = [pscredential]::new($user, (ConvertTo-SecureString $pass -AsPlainText -Force))
+  Invoke-WebRequest $url -UseBasicParsing -Proxy "http://$($p.Authority)" -ProxyCredential $cred
+  ```
+
+- The proxy URL holds a credential that works only for that run. Don't print it.
+- Where the proxy adds credentials to requests, it decrypts their TLS, and only Node trusts its certificate. Other tools fail TLS to those hosts; make such requests from this sandbox.
 
 How commands are found:
 
