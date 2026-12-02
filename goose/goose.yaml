@@ -271,7 +271,10 @@ capabilities:
   # Where goose reads global skills, so the host's skills store reaches it. The
   # runtime also exposes selected agent-skill@1 bundles here, even when host
   # sharing is off.
+  # `mode` is declared because discovery alone does not grant access to the
+  # host's store; goose only reads skills, so `readonly` is all it asks for.
   - type: com.docker.sandbox/agent-skills@1
     optional: true
     config:
       path: /home/agent/.agents/skills
+      mode: readonly
