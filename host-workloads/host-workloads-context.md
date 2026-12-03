@@ -10,7 +10,7 @@ sbx-host [-C dir] [--timeout duration] command [args...]
 
 Use it for work that needs Windows itself: building or testing for Windows with `dotnet` or MSBuild, PowerShell scripts, `.cmd` and `.bat` files, Windows-only tools, or checking that something works on Windows. Do everything else in this sandbox.
 
-The user approves each run, or every run of this sandbox at once until the sandbox restarts or a kit is added. A run waits up to 5 minutes for that approval. Ask for few runs: put several steps in one script in the workspace and run that.
+The user approves each run, or every run of this sandbox at once until the sandbox restarts or a kit is added. A sandbox the user created with `--allow-host-runs` runs every command without asking. A run waits up to 5 minutes for an approval. Ask for few runs: put several steps in one script in the workspace and run that.
 
 What a run can do:
 

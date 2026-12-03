@@ -13,8 +13,9 @@ provides: ["host-workloads"]
 
 capabilities:
   # Grants this sandbox host runs. sbx serves them only while the host's
-  # feature.host-workloads setting is on, and the user approves every run;
-  # the grant cannot waive that approval.
+  # feature.host-workloads setting is on, and the user approves every run,
+  # unless they created the sandbox with --allow-host-runs; the grant itself
+  # cannot waive that approval.
   - type: com.docker.sandbox/api@1
     config:
       operation: host-workloads.run

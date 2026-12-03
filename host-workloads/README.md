@@ -12,7 +12,8 @@ agent.
 
 Each run is a native container that can write only the workspace and a private
 host home, and reaches the network only through the sandbox's network policy.
-The user approves every run, or every run of the sandbox at once.
+The user approves every run, or every run of the sandbox at once, or creates
+the sandbox with `--allow-host-runs` so that its runs start without asking.
 
 ## What a run can do
 
@@ -93,7 +94,8 @@ sbx-host --timeout 10m dotnet test
 - `com.docker.sandbox/api@1` with `operation: host-workloads.run` grants this
   sandbox host runs. sbx refuses them to sandboxes without the grant, and the
   grant cannot waive the user's approval: the operation accepts only
-  `approval: required`.
+  `approval: required`. Only the user can, with `sbx create --allow-host-runs`
+  or `sbx run --allow-host-runs`.
 - `com.docker.sandbox/agent-context@1` tells the agent when and how to use
   `sbx-host`, and what a run can reach.
 - `/usr/local/bin/sbx-host` is a launcher for the client the sandbox's daemon
