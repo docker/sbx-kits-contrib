@@ -1,0 +1,97 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Anchor Browser
+description: Anchor cloud browsers for sandbox agents. Hosted MCP servers, REST API and SDKs. Key stays on host.
+# Anchor maintains this kit in its plugin repository; the copy here tracks it.
+sourceUrl: https://github.com/anchorbrowser/anchorbrowser-plugin/tree/main/sbx-kit/anchorbrowser
+iconUrl: https://raw.githubusercontent.com/anchorbrowser/anchorbrowser-plugin/main/assets/logo.svg
+licenses: [MIT]
+
+# A literal version with an unversioned provide, on purpose. The kit installs
+# no third-party tool whose release it could pin: its content is its own two
+# scripts and two skills, so the version is the release of the Anchor plugin
+# repository those files come from, and the provide takes it as its fallback.
+version: "0.1.0"
+
+provides: ["anchorbrowser"]
+
+args:
+  # `none` exists for people who want the key, the network access and the
+  # skills, but manage the agent's MCP config themselves.
+  mcp:
+    default: all
+    enum: [all, none]
+    description: Register Anchor's hosted MCP servers with the agent (all), or leave the agent's MCP config alone (none).
+    env: ANCHORBROWSER_MCP
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      # No install phase: both hooks only write agent config and reach no host.
+      runtime:
+        allow:
+          # REST API and the three hosted MCP servers. Also the inject domain,
+          # listed literally because inject domains are matched by exact host.
+          - api.anchorbrowser.io
+          # CDP websocket of a session. Not an inject domain, so the proxy
+          # passes it through untouched; the cdp_url carries no API key.
+          - connect.anchorbrowser.io
+          # The SDK installs the agent context documents: `pip install
+          # anchorbrowser` and `npm install anchorbrowser`. Each host was read
+          # from `sbx policy log` after running that install in a sandbox.
+          - pypi.org
+          - files.pythonhosted.org
+          - registry.npmjs.org
+          # live.anchorbrowser.io (the live view) is left out on purpose: a
+          # person opens it in their own browser, not from the sandbox.
+
+  # Required, not optional: every path the kit offers is an authenticated call.
+  # Only the API host gets the header. A wildcard would put the CDP websocket
+  # behind TLS interception.
+  - type: com.docker.sandbox/credential@1
+    description: Anchor Browser API key from https://app.anchorbrowser.io/api-keys
+    config:
+      service: anchorbrowser
+      phase: runtime
+      apiKey:
+        name: ANCHORBROWSER_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.anchorbrowser.io, header: anchor-api-key, format: "%s"}
+
+  # The same script at install and at startup. Install is race-free: it runs
+  # after the workload's own install hooks, which seed (and for Claude Code,
+  # overwrite) the agent config, and before the agent launches. Startup repeats
+  # it on every boot in case that config was reset; the script is idempotent.
+  # It stores no header: the proxy sets anchor-api-key on every request to the
+  # API host, so the agent config holds neither a key nor a placeholder.
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: /usr/local/bin/anchorbrowser-mcp-register
+          user: "1000"
+          env: [ANCHORBROWSER_MCP]
+          description: Register Anchor's hosted MCP servers with the agent
+      startup:
+        - command: /usr/local/bin/anchorbrowser-mcp-register
+          user: "1000"
+          env: [ANCHORBROWSER_MCP]
+          description: Keep Anchor's hosted MCP servers registered with the agent
+
+  # Optional: a workload without an agent-skills@1 destination, and a cloud
+  # sandbox, skip these. The files stay readable under /usr/share/anchorbrowser
+  # either way, and the agent context points at them.
+  - type: com.docker.sandbox/agent-skill@1
+    optional: true
+    config:
+      path: /usr/share/anchorbrowser/skills/anchorbrowser
+
+  - type: com.docker.sandbox/agent-skill@1
+    optional: true
+    config:
+      path: /usr/share/anchorbrowser/skills/anchorbrowser-mcp
+
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      contentFile: ./anchorbrowser-context.md

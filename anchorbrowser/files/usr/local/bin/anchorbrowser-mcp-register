@@ -1,0 +1,29 @@
+#!/bin/sh
+[ "${ANCHORBROWSER_MCP:-all}" = "none" ] && exit 0
+
+base=https://api.anchorbrowser.io/v1/mcp
+
+image_path=$(tr '\0' '\n' </proc/1/environ 2>/dev/null | sed -n 's/^PATH=//p')
+PATH="${image_path:+$image_path:}$HOME/.local/bin:$PATH"
+export PATH
+
+register_claude() {
+  claude mcp add --transport http --scope user "$1" "$2" >/dev/null 2>&1 || true
+}
+
+register_codex() {
+  config="$HOME/.codex/config.toml"
+  grep -qs "^\[mcp_servers\.$1\]" "$config" && return 0
+  mkdir -p "$HOME/.codex" || return 0
+  printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$1" "$2" >>"$config" || true
+}
+
+register() {
+  if command -v claude >/dev/null 2>&1; then register_claude "$1" "$2"; fi
+  if command -v codex >/dev/null 2>&1; then register_codex "$1" "$2"; fi
+}
+
+register anchor "$base"
+register anchor-browser "$base/browser"
+register anchor-actions "$base/actions"
+exit 0
