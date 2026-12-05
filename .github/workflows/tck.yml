@@ -433,7 +433,9 @@ jobs:
 
   # Kit unit tests: every `<kit>/testdata/test_*.py` and `<kit>/tests/test_*.py`,
   # run with the stdlib unittest runner. They cover logic in a kit's scripts that
-  # neither kit-tck nor e2e asserts, such as dapr-agents' launcher.
+  # neither kit-tck nor e2e asserts, such as dapr-agents' launcher. README.md,
+  # under CI, says what a suite here may assume; one that needs more (root, a
+  # container) gets its own job rather than a skip guard.
   #
   # Every suite runs whenever any kit is in the set, not only the changed kits'
   # own, so this workflow needs no map of which suite covers which kit.
