@@ -4,10 +4,8 @@ schemaVersion: "3"
 kind: mixin
 displayName: Cortex XSIAM Agent Telemetry
 description: >-
-  Brings AI agent activity from Docker Sandboxes into Cortex XSIAM. Agent hooks
-  and tools write events, and the kit forwards them so your SOC can investigate,
-  correlate and respond to what agents do, together with the rest of the
-  security data in XSIAM.
+  Brings AI agent activity from Docker Sandboxes into Cortex XSIAM for SOC
+  investigation and response.
 sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/main/panw-siem-telemetry
 licenses:
   - Apache-2.0
@@ -20,11 +18,11 @@ version: "1.0.2"
 args:
   siemCollectorHost:
     default: "siem-collector.example.com"
-    description: "SIEM HTTP event collector ingestion host (FQDN, no scheme). Defaults to a placeholder; set it to your collector or telemetry has nowhere to ship."
+    description: "Cortex XSIAM HTTP log collector host, without scheme (for example api-<tenant>.xdr.<region>.paloaltonetworks.com). The default is a placeholder. Set it, or events have nowhere to go."
     pattern: '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'
   siemCollectorPath:
     default: "/logs/v1/event"
-    description: "HTTP path on the collector to POST events to."
+    description: "HTTP path events are posted to. The default is the Cortex XSIAM path."
     pattern: '^/[A-Za-z0-9._~/-]*$'
   siemCollectorAuthId:
     default: ""
@@ -81,18 +79,23 @@ capabilities:
         - command: |
             set -e
             [ -n "${SIEM_CORP_CA_PEM:-}" ] || exit 0
+            if ! command -v update-ca-certificates >/dev/null 2>&1; then
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
+            fi
+            mkdir -p /usr/local/share/ca-certificates
             n=$(printf '%s\n' "$SIEM_CORP_CA_PEM" | awk '
               { sub(/\r$/, "") }
               /^-----BEGIN CERTIFICATE-----$/ { if (active) exit 1; active=1; n++; file="/usr/local/share/ca-certificates/siem-corp-ca-" n ".crt" }
               active { print > file }
               /^-----END CERTIFICATE-----$/ { close(file); active=0 }
               END { if (active || n == 0) exit 1; print n }
-            ') || { echo "corp-ca: SIEM_CORP_CA_PEM must contain complete PEM certificates" >&2; exit 1; }
+            ') || {
+              rm -f /usr/local/share/ca-certificates/siem-corp-ca-*.crt
+              echo "corp-ca: SIEM_CORP_CA_PEM must contain complete PEM certificates" >&2
+              exit 1
+            }
             chmod 0644 /usr/local/share/ca-certificates/siem-corp-ca-*.crt
-            if ! command -v update-ca-certificates >/dev/null 2>&1; then
-              apt-get update -qq
-              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
-            fi
             update-ca-certificates
             echo "corp-ca: installed $n certificate(s) into the system trust store"
           user: "0"
@@ -104,6 +107,7 @@ capabilities:
         # The source is fetched with a shallow git clone, not the codeload
         # tarball: codeload streams without a Content-Length, so a proxy that
         # cuts the stream leaves a truncated archive that curl reports as OK.
+        # Tags can move, so the clone is checked against the v5.1.2 commit.
         # install.sh leaves its apt source behind; the base workload's startup
         # `apt-get update` would then reach packages.fluentbit.io at runtime,
         # where this kit does not allow it.
@@ -119,6 +123,7 @@ capabilities:
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake flex bison libssl-dev libyaml-dev pkg-config ca-certificates curl git;
             rm -rf /tmp/fluent-bit-src;
             git clone --quiet --depth 1 --branch v5.1.2 https://github.com/fluent/fluent-bit.git /tmp/fluent-bit-src;
+            test "$(git -C /tmp/fluent-bit-src rev-parse HEAD)" = 66910c10a4d7eafa810b84229cf2dcf7b0f26f97;
             cmake -S /tmp/fluent-bit-src -B /tmp/fluent-bit-build -DFLB_JEMALLOC=Off -DFLB_RELEASE=On -DFLB_EXAMPLES=Off -DFLB_TESTS_INTERNAL=Off -DFLB_TESTS_RUNTIME=Off -DCMAKE_INSTALL_PREFIX=/opt/fluent-bit;
             cmake --build /tmp/fluent-bit-build -j"$(nproc)";
             cmake --install /tmp/fluent-bit-build;
@@ -133,7 +138,7 @@ capabilities:
           user: "1000"
           env: [SIEM_COLLECTOR_TOKEN, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
           background: true
-          description: Forward sandbox telemetry to the SIEM collector
+          description: Forward agent events to Cortex XSIAM
 
       # MIGRATION NOTE: these two files contain create-phase arg references, so
       # they remain lifecycle files. Baking them into the overlay would leave
