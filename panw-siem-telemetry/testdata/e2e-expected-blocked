@@ -1,0 +1,4 @@
+# apt resolves an SRV record for the sandbox proxy host before it fetches over
+# HTTP. The lookup is blocked by the DNS policy, apt falls back to the proxy
+# directly, and every package download succeeds. Not a host the kit needs.
+_http._tcp.gateway.docker.internal
