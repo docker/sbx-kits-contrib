@@ -3,7 +3,7 @@ ARG BASE_IMAGE=docker/sandbox-templates:shell-docker
 FROM ${BASE_IMAGE} AS build
 USER root
 ARG TARGETARCH
-ARG AGENTMEMORY_VERSION=0.9.33
+ARG AGENTMEMORY_VERSION=0.9.35
 ARG NODE_VERSION=24.22.2
 ARG III_VERSION=0.25.1
 ARG STATE_WORKER_VERSION=0.22.22
@@ -78,7 +78,7 @@ USER root
 COPY --from=build /out /out
 COPY --from=build /out /
 USER agent
-RUN --network=none test "$(/usr/local/bin/agentmemory-sbx --version)" = "0.9.33"
+RUN --network=none test "$(/usr/local/bin/agentmemory-sbx --version)" = "0.9.35"
 
 FROM scratch
 COPY --from=verified /out /
