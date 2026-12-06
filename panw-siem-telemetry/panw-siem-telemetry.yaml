@@ -4,9 +4,9 @@ schemaVersion: "3"
 kind: mixin
 displayName: PANW SIEM Telemetry Forwarder
 description: >-
-  Ships sandbox observability (process, network, file, and agent-activity logs)
-  to a SIEM HTTP event collector for dashboards, correlation, and automated
-  response. Closes the visibility gap for what runs inside the sandbox.
+  Forwards JSON-line events written inside the sandbox (by the agent, hooks, or
+  tools) to a SIEM HTTP event collector such as the Cortex XSIAM HTTP log
+  collector, for dashboards, correlation, and automated response.
 sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/main/panw-siem-telemetry
 licenses:
   - Apache-2.0
@@ -14,7 +14,7 @@ licenses:
 # The kit's release version. This kit intentionally declares no `provides`:
 # Fluent Bit is selected at create time and one install path tracks the vendor's
 # current package, so claiming a fixed Fluent Bit version would be inaccurate.
-version: "1.0.1"
+version: "1.0.2"
 
 args:
   siemCollectorHost:
@@ -28,9 +28,9 @@ args:
   siemCollectorAuthId:
     default: ""
     description: >-
-      Cortex XSIAM HTTP Collector API key ID (numeric, non-secret), sent as the
-      x-xdr-auth-id header alongside the Authorization token. XSIAM requires both;
-      leave empty for collectors that authenticate with the Authorization header alone.
+      Optional numeric key ID, sent as the x-xdr-auth-id header when set. The
+      Cortex XSIAM HTTP log collector authenticates with the Authorization header
+      alone, so leave this empty for it.
     pattern: '^[0-9]*$'
 
 # The collector token is supplied out-of-band with `sbx secret set-custom`
@@ -67,9 +67,12 @@ capabilities:
     config:
       install:
         # The tail input reads /var/log/sandbox/*.log; create the directory (as
-        # root, world-readable) so the uid-1000 forwarder can scan it.
+        # root, world-readable) so root-owned tools can drop JSON-line logs there
+        # and the uid-1000 forwarder can read them. Nothing in the sandbox writes
+        # here by default. The narrow glob deliberately excludes other /var/log
+        # files, such as /var/log/sbx-kit-startup.log, which can carry tokens.
         - command: mkdir -p /var/log/sandbox && chmod 0755 /var/log/sandbox
-          description: Ensure the host-side sandbox log directory exists for the forwarder to tail
+          description: Create the in-sandbox log drop directory the forwarder tails
 
         # Fluent Bit's prebuilt package bundles jemalloc for 4KB pages and
         # aborts on 16KB-page hosts. Install by page size, not architecture.
