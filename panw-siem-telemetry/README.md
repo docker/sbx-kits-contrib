@@ -62,6 +62,18 @@ sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=panw-siem-
 sbx run --kit ./panw-siem-telemetry/ --kit-arg panw-siem-telemetry.siemCollectorHost=<collector-host> claude
 ```
 
+### Networks that decrypt TLS
+
+If your network decrypts TLS (for example a firewall with SSL decryption), the Fluent Bit download fails at sandbox create with `curl: (60) SSL certificate problem: self-signed certificate in certificate chain`. Pass your organization's root CA certificate (PEM) with `-e SIEM_CORP_CA_PEM` and the kit adds it to the sandbox trust store before installing:
+
+```console
+sbx create shell --kit "docker.io/sbx/panw-siem-telemetry:latest" \
+  --kit-arg panw-siem-telemetry.siemCollectorHost=<collector-host> \
+  -e SIEM_CORP_CA_PEM="$(cat /path/to/root-ca.pem)"
+```
+
+On macOS you can export the certificate from the System keychain with `security find-certificate -a -c "<CA name>" -p /Library/Keychains/System.keychain`. A root CA certificate is public. Never pass its private key.
+
 `siemCollectorHost` defaults to a placeholder (`siem-collector.example.com`), so the kit installs and validates without the arg, but events have nowhere to go until you set it.
 
 Kit args:
@@ -98,9 +110,13 @@ The collector token is a **custom secret** (`sbx secret set-custom`), not a kit-
 
 - **Fluent Bit**, by page size, not arch: the prebuilt package on 4KB-page hosts (all amd64, 4KB-page arm64), or a source build with `FLB_JEMALLOC=Off` on 16KB-page hosts (the microVM on Apple Silicon), where the prebuilt jemalloc aborts with "Unsupported system page size". The source build adds a few minutes to the first sandbox create on Apple Silicon.
 - Config under `~/.config/fluent-bit/` (`sandbox-telemetry.conf`, `parsers.conf`, `run-telemetry.sh`).
+- The forwarder reads each log file from the start and keeps its read position in `~/.sandbox/telemetry-tail.db`, so events written while the sandbox was stopped are sent when it next starts, without duplicates.
 
 ## Cleanup
 
+List your secrets to find the collector token's placeholder, then remove it:
+
 ```console
-sbx secret rm -g --service <collector-host>
+sbx secret ls
+sbx secret rm --placeholder <placeholder> -f
 ```

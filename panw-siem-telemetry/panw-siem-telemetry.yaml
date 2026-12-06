@@ -48,10 +48,8 @@ capabilities:
           # Prebuilt-package path (4KB-page hosts): installer script + apt repo.
           - raw.githubusercontent.com
           - packages.fluentbit.io
-          # Source-build path (16KB-page hosts): release tarball (github.com
-          # redirects archive downloads to codeload.github.com).
+          # Source-build path (16KB-page hosts): shallow git clone of the tag.
           - github.com
-          - codeload.github.com
           # apt build dependencies and repository refreshes.
           - archive.ubuntu.com
           - security.ubuntu.com
@@ -74,8 +72,37 @@ capabilities:
         - command: mkdir -p /var/log/sandbox && chmod 0755 /var/log/sandbox
           description: Create the in-sandbox log drop directory the forwarder tails
 
+        # Optional corporate root CA, for networks that decrypt TLS (for example
+        # a Palo Alto Networks firewall with SSL decryption). Without it, the
+        # Fluent Bit downloads below fail with curl exit 60. Supplied at create
+        # time with `sbx create -e SIEM_CORP_CA_PEM="$(cat root-ca.pem)"`. A root
+        # CA certificate is public; never pass a private key.
+        - command: |
+            set -e
+            [ -n "${SIEM_CORP_CA_PEM:-}" ] || exit 0
+            n=$(printf '%s\n' "$SIEM_CORP_CA_PEM" | awk '
+              { sub(/\r$/, "") }
+              /^-----BEGIN CERTIFICATE-----$/ { if (active) exit 1; active=1; n++; file="/usr/local/share/ca-certificates/siem-corp-ca-" n ".crt" }
+              active { print > file }
+              /^-----END CERTIFICATE-----$/ { close(file); active=0 }
+              END { if (active || n == 0) exit 1; print n }
+            ') || { echo "corp-ca: SIEM_CORP_CA_PEM must contain complete PEM certificates" >&2; exit 1; }
+            chmod 0644 /usr/local/share/ca-certificates/siem-corp-ca-*.crt
+            if ! command -v update-ca-certificates >/dev/null 2>&1; then
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
+            fi
+            update-ca-certificates
+            echo "corp-ca: installed $n certificate(s) into the system trust store"
+          user: "0"
+          env: [SIEM_CORP_CA_PEM, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+          description: Install an optional corporate root CA for TLS-decrypting networks
+
         # Fluent Bit's prebuilt package bundles jemalloc for 4KB pages and
         # aborts on 16KB-page hosts. Install by page size, not architecture.
+        # The source is fetched with a shallow git clone, not the codeload
+        # tarball: codeload streams without a Content-Length, so a proxy that
+        # cuts the stream leaves a truncated archive that curl reports as OK.
         # install.sh leaves its apt source behind; the base workload's startup
         # `apt-get update` would then reach packages.fluentbit.io at runtime,
         # where this kit does not allow it.
@@ -88,14 +115,13 @@ capabilities:
             fi;
             set -e;
             apt-get update -qq;
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake flex bison libssl-dev libyaml-dev pkg-config ca-certificates curl;
-            curl -fsSL https://github.com/fluent/fluent-bit/archive/refs/tags/v5.1.2.tar.gz -o /tmp/fluent-bit-src.tar.gz;
-            mkdir -p /tmp/fluent-bit-src;
-            tar xzf /tmp/fluent-bit-src.tar.gz -C /tmp/fluent-bit-src --strip-components=1;
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake flex bison libssl-dev libyaml-dev pkg-config ca-certificates curl git;
+            rm -rf /tmp/fluent-bit-src;
+            git clone --quiet --depth 1 --branch v5.1.2 https://github.com/fluent/fluent-bit.git /tmp/fluent-bit-src;
             cmake -S /tmp/fluent-bit-src -B /tmp/fluent-bit-build -DFLB_JEMALLOC=Off -DFLB_RELEASE=On -DFLB_EXAMPLES=Off -DFLB_TESTS_INTERNAL=Off -DFLB_TESTS_RUNTIME=Off -DCMAKE_INSTALL_PREFIX=/opt/fluent-bit;
             cmake --build /tmp/fluent-bit-build -j"$(nproc)";
             cmake --install /tmp/fluent-bit-build;
-            rm -rf /tmp/fluent-bit-src /tmp/fluent-bit-src.tar.gz /tmp/fluent-bit-build
+            rm -rf /tmp/fluent-bit-src /tmp/fluent-bit-build
           env: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
           description: Install Fluent Bit - prebuilt on 4KB-page hosts, source build (jemalloc off) on 16KB-page hosts
 
@@ -155,6 +181,8 @@ capabilities:
                 Path             /var/log/sandbox/*.log,/home/agent/.sandbox/logs/*.log
                 Tag              sandbox.activity
                 Refresh_Interval 5
+                Read_from_Head   On
+                DB               /home/agent/.sandbox/telemetry-tail.db
                 Skip_Long_Lines  On
                 Storage.type     filesystem
                 Parser           json
