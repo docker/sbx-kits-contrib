@@ -3,9 +3,11 @@
 >
 > This kit uses the experimental [Sandbox Kit specification](https://github.com/docker/sandbox-kit-spec), specifically [v3](https://github.com/docker/sandbox-kit-spec/blob/main/docs/spec/SPEC-v3.md). The format and runtime behavior may change before v3 is stable.
 
-# panw-siem-telemetry - forward sandbox events to Cortex XSIAM
+# Cortex XSIAM Agent Telemetry
 
-A mixin kit that runs a background [Fluent Bit](https://fluentbit.io/) forwarder inside the sandbox and ships JSON-line events to a **SIEM HTTP event collector**. It targets the Cortex XSIAM HTTP log collector and works with any HTTP collector that accepts JSON over HTTPS. Part of the Palo Alto Networks (PANW) integration alongside [`panw-endpoint-enforcement`](../panw-endpoint-enforcement/).
+Brings AI agent activity from Docker Sandboxes into **Cortex XSIAM**. Agent hooks and tools write events, and the kit forwards them so your SOC can investigate, correlate and respond to what agents do, together with the rest of the security data in XSIAM.
+
+Under the hood, a background [Fluent Bit](https://fluentbit.io/) forwarder inside the sandbox sends each event to the Cortex XSIAM HTTP log collector. It also works with any HTTP collector that accepts JSON over HTTPS. Part of the Palo Alto Networks integration alongside [`panw-endpoint-enforcement`](../panw-endpoint-enforcement/).
 
 Pairs with any base agent.
 

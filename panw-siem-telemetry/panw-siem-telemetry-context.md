@@ -1,8 +1,8 @@
 ## SIEM telemetry
 
-This sandbox runs a background Fluent Bit forwarder that ships events to an
-external SIEM HTTP event collector (for example, the Cortex XSIAM HTTP log
-collector).
+This sandbox runs a background Fluent Bit forwarder that sends events to
+Cortex XSIAM (through its HTTP log collector), where the security team
+investigates and responds to agent activity.
 
 Only what is written to `.log` files under `~/.sandbox/logs/` or
 `/var/log/sandbox/` is forwarded. Nothing is collected automatically. To record

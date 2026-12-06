@@ -2,11 +2,12 @@
 # Migration of this kit's v2 spec.yaml. Deltas are marked MIGRATION NOTE inline.
 schemaVersion: "3"
 kind: mixin
-displayName: PANW SIEM Telemetry Forwarder
+displayName: Cortex XSIAM Agent Telemetry
 description: >-
-  Forwards JSON-line events written inside the sandbox (by the agent, hooks, or
-  tools) to a SIEM HTTP event collector such as the Cortex XSIAM HTTP log
-  collector, for dashboards, correlation, and automated response.
+  Brings AI agent activity from Docker Sandboxes into Cortex XSIAM. Agent hooks
+  and tools write events, and the kit forwards them so your SOC can investigate,
+  correlate and respond to what agents do, together with the rest of the
+  security data in XSIAM.
 sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/main/panw-siem-telemetry
 licenses:
   - Apache-2.0
