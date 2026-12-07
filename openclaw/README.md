@@ -225,6 +225,16 @@ pin the host port to a fixed value, the classic
 the declared ephemeral binding. The Control UI needs that pin rather than the
 ephemeral port — see [step 3](#step-by-step).
 
+## MCP gateway
+
+When the sandbox has an MCP gateway (`MCP_GATEWAY_URL` is set), a startup hook
+registers it as the `mcp-gateway` server in `~/.openclaw/openclaw.json` and adds
+`mcp-gateway__*` to `tools.sandbox.tools.alsoAllow`, because every turn runs in
+OpenClaw's tool sandbox and its tool policy lists no MCP tools by default.
+`openclaw mcp list` shows the entry and `openclaw mcp probe` lists the tools
+behind it. The hook only sets the entry's address and bearer, so other settings
+on it survive a restart. Without a gateway it does nothing.
+
 ## How auth works
 
 Two unrelated credentials are in play: the model provider's, and the gateway's

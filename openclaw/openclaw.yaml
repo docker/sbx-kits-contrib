@@ -149,6 +149,37 @@ capabilities:
   - type: com.docker.sandbox/lifecycle@1
     config:
       startup:
+        # Register the sandbox MCP gateway before the gateway boots, so it starts
+        # with the server in config. OpenClaw only learns about an HTTP MCP
+        # server from mcp.servers, and the sandbox runtime seeds that file too,
+        # so it is written through the CLI rather than by hand. Only the address
+        # and the bearer are owned here: anything else set on the entry
+        # survives, so the re-run on every container start changes nothing.
+        # MCP_SENTINEL_TOKEN_NAME is a placeholder; the proxy substitutes the
+        # real token at request time.
+        #
+        # Every turn runs in OpenClaw's tool sandbox (agents.defaults.sandbox.mode
+        # "all" in the shipped openclaw.json), whose tool policy is a second
+        # allow gate with no MCP tools in it, so the gateway's are added there.
+        #
+        # A no-op when MCP is not enabled.
+        - command: |
+            set -e
+            [ -n "$MCP_GATEWAY_URL" ] || exit 0
+            PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+            entry=$(openclaw config get mcp.servers.mcp-gateway --json 2>/dev/null) || entry='{}'
+            entry=$(printf '%s' "$entry" | jq -c --arg url "$MCP_GATEWAY_URL" --arg auth "Bearer $MCP_SENTINEL_TOKEN_NAME" \
+              '.url = $url | .transport //= "streamable-http" | .headers.Authorization = $auth')
+            openclaw mcp set mcp-gateway "$entry"
+            allow=$(openclaw config get tools.sandbox.tools.alsoAllow --json 2>/dev/null) || allow='[]'
+            case "$allow" in
+              *'"mcp-gateway__*"'*) ;;
+              *) openclaw config set tools.sandbox.tools.alsoAllow "$(printf '%s' "$allow" | jq -c '. + ["mcp-gateway__*"]')" --strict-json ;;
+            esac
+          user: "1000"
+          env: [MCP_GATEWAY_URL, MCP_SENTINEL_TOKEN_NAME, OPENCLAW_STATE_DIR]
+          description: Register the sandbox MCP gateway in OpenClaw's config
+
         # The entrypoint only runs on attach, so a created-but-never-attached
         # sandbox had no gateway at all: the declared port 18789 answered
         # nothing and `sbx exec <sandbox> -- openclaw ...` failed on a dead
