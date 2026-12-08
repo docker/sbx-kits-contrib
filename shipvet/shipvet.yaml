@@ -1,0 +1,26 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: shipvet
+description: >-
+  Installs the zero-dependency shipvet pre-ship security, slopsquatting, SBOM,
+  and MCP config scanner (CLI and stdio MCP server) from a pinned,
+  digest-verified npm release.
+sourceUrl: https://github.com/bradley0710/shipvet
+iconUrl: https://bradley0710.github.io/shipvet/logo-400.png
+licenses:
+  - MIT
+version: "1.4.0"
+
+kind: mixin
+
+# The recipe pins 1.4.0, verifies the npm tarball against its SHA-256 digest,
+# and checks that the installed CLI reports that exact version at build time.
+provides: ["shipvet@1.4.0"]
+
+capabilities:
+  # Offline scanning (`shipvet scan --no-registry`, `shipvet budget`,
+  # `shipvet sbom`, `shipvet audit-spec`, `shipvet mcp`) requires no outbound
+  # network egress under the default deny-all sandbox policy.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      contentFile: ./shipvet-context.md
