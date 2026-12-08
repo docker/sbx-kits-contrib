@@ -1,0 +1,44 @@
+name: Sibling kit files
+
+# A workload kit and its -mixin sibling build from separate directories, so a
+# file both of them COPY exists twice under files/. This fails when the two
+# copies at the same path differ; files only one of them ships are not
+# compared.
+#
+# It lives in its own workflow, with the check inline rather than under
+# scripts/, because a change to scripts/ or tck.yml re-tests every kit.
+
+on:
+  push:
+    branches: [main, v3]
+    paths: ["*/files/**", ".github/workflows/sibling-files.yml"]
+  pull_request:
+    paths: ["*/files/**", ".github/workflows/sibling-files.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare files shared by a workload and its mixin
+        run: |
+          set -euo pipefail
+          status=0
+          for mixin in *-mixin; do
+            workload=${mixin%-mixin}
+            [ -d "$workload/files" ] && [ -d "$mixin/files" ] || continue
+            while IFS= read -r -d '' path; do
+              rel=${path#"$workload/files/"}
+              [ -f "$mixin/files/$rel" ] || continue
+              if ! cmp -s "$path" "$mixin/files/$rel"; then
+                echo "::error file=$mixin/files/$rel::$workload/files/$rel and $mixin/files/$rel differ; change both copies together"
+                status=1
+              fi
+            done < <(find "$workload/files" -type f -print0)
+          done
+          exit "$status"
