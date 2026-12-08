@@ -1,5 +1,8 @@
+# syntax=docker/sandbox-kit:3
 schemaVersion: "3"
 kind: mixin
+# Version of the mixin artifact. The install hook resolves VS Code via apt.
+version: "0.1.0"
 displayName: Visual Studio Code
 description: >-
   Install VS Code and open the sandbox workspace in a window on the host.

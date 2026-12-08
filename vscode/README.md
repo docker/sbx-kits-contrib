@@ -38,7 +38,8 @@ $ sbx run claude \
 ```
 
 To load it directly from Git, replace `<commit-sha>` with the full 40-character
-SHA of a commit containing this v3 kit:
+SHA of a commit containing this v3 kit. The source repository must be allowed
+by your `kit.allowedSources` policy.
 
 ```console
 $ sbx run claude --display \
@@ -55,6 +56,18 @@ You can use any agent that accepts `--kit`:
 ```console
 $ sbx run shell --display --kit ./vscode ~/my-project
 ```
+
+## Build validation
+
+From the repository root, build the descriptor with the v3 kit frontend:
+
+```console
+$ ./scripts/test-kit.sh --validate-only vscode
+```
+
+To smoke-test the editor, launch the mixin with `--display` as shown above.
+Confirm the VS Code window opens on the host, then save a file in the editor
+and check that it appears in the shared sandbox workspace.
 
 ## First install
 
