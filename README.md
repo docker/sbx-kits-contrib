@@ -440,6 +440,7 @@ Buildable kits are listed by `scripts/discover-kits.sh`. Entries marked DHI cata
 | [`playwright`](https://hub.docker.com/r/sbx/playwright) (DHI catalog) | See Hub usage | Playwright browser automation and tests with Chromium |
 | [`qemu`](./qemu) | `deb/docker-ce` | QEMU user-mode emulators via binfmt_misc, for cross-arch builds |
 | [`shell-credentials`](./shell-credentials) | — | The eight provider credentials the built-in agentless sandbox declared, for a base that owns none of them |
+| [`shipvet`](./shipvet) | — | Zero-dependency pre-ship security, slopsquatting, SBOM, and MCP config scanner (CLI and stdio MCP server) |
 | [`smolagents`](./smolagents) | `deb/apt` | Hugging Face smolagents in an isolated virtualenv |
 | [`t3code`](./t3code) | — | The build toolchain T3 Code's SSH integration needs to compile `node-pty` |
 | [`task`](./task) | `deb/dpkg` | The Task CLI, for running Taskfiles |
