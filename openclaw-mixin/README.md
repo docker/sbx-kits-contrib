@@ -47,7 +47,8 @@ container restart loop.
   major so rebuilds pick up newer compatible 24.x releases.
 - The proxy-managed `anthropic` credential (API key or claude.ai OAuth), the
   gateway port (18789), the gateway-bootstrap startup hook, and the hook that
-  registers the sandbox MCP gateway when there is one.
+  registers the sandbox MCP gateway when there is one, with an explicit
+  30-second request timeout to allow hosted tool discovery to complete.
 
 The descriptor defaults to OpenClaw 2026.9.3. Override its `version` kit arg to
 build another release; the value is validated, published in `provides`, and
