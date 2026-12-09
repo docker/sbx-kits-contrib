@@ -1,0 +1,103 @@
+# syntax=docker/sandbox-kit:3
+# A mixin modelled on ../firecrawl: a pinned SDK installed at sandbox-create
+# time, one runtime API host, and a proxy-managed API key. Unlike Firecrawl, the
+# key is OPTIONAL: Keenable works without one (see the credential below).
+schemaVersion: "3"
+kind: mixin
+displayName: Keenable (live web search and fetch)
+description: >-
+  Adds live web search and page fetch (clean markdown) to any agent via the
+  keenable Python SDK, wired to Keenable's cloud API. Works with no key at a
+  lower hourly rate limit; `sbx secret set -g keenable` lifts the limit
+  without the key entering the sandbox.
+sourceUrl: https://github.com/keenableai/keenable-sdk
+licenses:
+  - MIT
+
+# The keenable release, by reference, written ONCE (same pattern as the
+# firecrawl kit): the published tag, the `provides` entry and the install hook
+# all resolve from this arg, so a bump cannot leave them disagreeing.
+version: "${{ kit.args.version }}"
+
+provides: ["keenable@${{ kit.args.version }}"]
+
+args:
+  version:
+    default: "0.5.0"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: keenable (PyPI) release to install
+    buildArg: KEENABLE_SDK_VERSION
+
+capabilities:
+  # PyPI is reachable only while the install hook runs; at runtime the agent
+  # reaches exactly one host, and that host is also the credential's inject
+  # domain (validation matches it exactly against this phase's allow list).
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow:
+          # The keenable wheel and its dependencies (httpx, httpcore, ...).
+          - pypi.org
+          - files.pythonhosted.org
+      runtime:
+        allow:
+          # Every Keenable API call, keyed or keyless. Portless and literal.
+          - api.keenable.ai
+
+  # Optional on purpose: the SDK is keyless by default and calls the public
+  # tier when no key is configured; a key only lifts the hourly rate limit.
+  # With a stored key the sandbox gets the proxy-managed sentinel in
+  # KEENABLE_API_KEY, the SDK sends it as X-API-Key, and the proxy swaps in the
+  # real key on the way out, so it never lands in the image or the filesystem.
+  # Without one, KEENABLE_API_KEY is unset and the SDK stays on the public tier.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Keenable API key (optional) from https://keenable.ai
+    config:
+      service: keenable
+      phase: runtime
+      apiKey:
+        name: KEENABLE_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.keenable.ai, header: X-API-Key, format: "%s"}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # To bump the SDK: change `args.version.default` at the top of this
+        # file; the hook below reads the same arg.
+        - command: |
+            set -eu
+            SDK_VERSION=${{ kit.args.version }}
+
+            command -v python3 >/dev/null 2>&1 || {
+              echo "keenable kit: python3 not found. Every docker/sandbox-templates image ships python3 and python3-pip; on a custom base image, install them before layering this kit." >&2
+              exit 1
+            }
+            python3 -m pip --version >/dev/null 2>&1 || {
+              echo "keenable kit: python3 is present but has no pip module. Install python3-pip on the base image." >&2
+              exit 1
+            }
+
+            # Ubuntu marks its system Python externally managed (PEP 668), so a
+            # --user install needs --break-system-packages there. Retry without
+            # it for images whose pip predates 23.0 and rejects the flag.
+            install_sdk() {
+              python3 -m pip install --user --no-cache-dir --disable-pip-version-check "$@" "keenable==${SDK_VERSION}"
+            }
+            install_sdk --break-system-packages || install_sdk
+
+            python3 -c "
+            import keenable, importlib.metadata as m
+            got = m.version('keenable')
+            assert got == '${SDK_VERSION}', 'expected ${SDK_VERSION}, got ' + got
+            print('keenable', got, 'installed at', keenable.__file__)
+            "
+          user: "1000"
+          description: Install the Keenable Python SDK (keenable) as the agent user
+
+  # A mixin contributes a body and nothing else: no `filename:`.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      contentFile: ./keenable-context.md
