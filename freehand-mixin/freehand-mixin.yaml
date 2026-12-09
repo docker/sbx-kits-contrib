@@ -1,0 +1,103 @@
+# syntax=docker/sandbox-kit:3
+# Freehand as a MIXIN: the declarations of ../freehand, minus what only the
+# kit that owns the environment carries -- the entrypoint (run `freehand` in
+# the base's shell), sbx@1, and agent-sessions@1, which describes the
+# workload's own agent. See ../freehand/freehand.yaml for why each
+# declaration is shaped the way it is.
+schemaVersion: "3"
+displayName: Freehand (mixin)
+description: >-
+  Microsoft's Freehand agent harness as a mixin: the freehand-ai install in an
+  overlay, with ChatGPT sign-in and OpenAI/Anthropic API keys kept on the host
+  by the sandbox proxy. Layer it onto a shell base and run `freehand`.
+sourceUrl: https://github.com/microsoft/FreeHand
+iconUrl: https://raw.githubusercontent.com/microsoft/FreeHand/main/desktop/build/icon.png
+
+kind: mixin
+
+version: "${{ kit.args.version }}"
+
+# Same pin as ../freehand; bump both together.
+args:
+  version:
+    default: "0.1.3"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: freehand-ai release to install
+    buildArg: FREEHAND_VERSION
+
+provides: ["freehand@${{ kit.args.version }}"]
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - api.openai.com
+          - auth.openai.com
+          - api.anthropic.com
+
+  # One service for api.openai.com: an API key (`sbx secret set freehand`)
+  # or a ChatGPT sign-in the proxy captures from `freehand login`.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: OpenAI for Freehand — an API key, or a ChatGPT sign-in captured from `freehand login`
+    config:
+      service: freehand
+      phase: runtime
+      apiKey:
+        name: OPENAI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.openai.com, header: Authorization, format: "Bearer %s"}
+      oauth:
+        tokenEndpoint: {host: auth.openai.com, path: /api/accounts/oauth/token}
+        resourceHosts: [api.openai.com]
+        sentinels:
+          accessToken: fh-oat01-proxy-managed
+          refreshToken: fh-ort01-proxy-managed
+
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Anthropic API key for `freehand --provider anthropic`
+    config:
+      service: anthropic
+      phase: runtime
+      apiKey:
+        name: ANTHROPIC_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.anthropic.com, header: x-api-key, format: "%s"}
+
+  - type: com.docker.sandbox/open-url@1
+    optional: true
+
+  # A mixin may name a profile only together with an explicit directory;
+  # Freehand reads $FREEHAND_HOME/AGENTS.md.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: AGENTS.md
+      directory: /home/agent/.freehand
+      contentFile: ./freehand-mixin-context.md
+
+  - type: com.docker.sandbox/agent-skills@1
+    optional: true
+    config:
+      path: /home/agent/.freehand/skills
+      mode: readonly
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # See ../freehand/freehand.yaml: registers the sandbox MCP gateway
+        # once, keeping the token reference literal.
+        - command: |
+            set -e
+            [ -n "$MCP_GATEWAY_URL" ] || exit 0
+            cfg=/home/agent/.freehand/config.json
+            if [ -f "$cfg" ] && grep -q '"mcp-gateway"' "$cfg"; then exit 0; fi
+            FREEHAND_HOME=/home/agent/.freehand /home/agent/.local/libexec/freehand/freehand \
+              mcp add mcp-gateway --url "$MCP_GATEWAY_URL" \
+              --header 'Authorization=Bearer ${MCP_SENTINEL_TOKEN_NAME}'
+          user: agent
+          env: [MCP_GATEWAY_URL]
+          description: Register the sandbox MCP gateway with Freehand

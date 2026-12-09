@@ -1,0 +1,150 @@
+# syntax=docker/sandbox-kit:3
+# Freehand (https://github.com/microsoft/FreeHand), Microsoft's one-tool agent
+# harness, as a standalone workload. The image is built from freehand.dockerfile;
+# this descriptor wires credentials, egress and the sandbox integrations.
+schemaVersion: "3"
+displayName: Freehand
+description: >-
+  Microsoft's agent harness that leaves the decisions to the model: one bash
+  tool, a short prompt and a self-managed context. Sign in with ChatGPT or use
+  an OpenAI or Anthropic API key; the real credentials stay on the host.
+sourceUrl: https://github.com/microsoft/FreeHand
+iconUrl: https://raw.githubusercontent.com/microsoft/FreeHand/main/desktop/build/icon.png
+
+kind: workload
+
+version: "${{ kit.args.version }}"
+
+# Pinned: freehand-ai is alpha and publishes irregularly, so a bump is a
+# deliberate, tested step. Bump ../freehand-mixin in the same change.
+args:
+  version:
+    default: "0.1.3"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: freehand-ai release to install
+    buildArg: FREEHAND_VERSION
+
+provides: ["freehand@${{ kit.args.version }}"]
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1
+
+  # Runtime only: the install happens at image build. Every inject domain and
+  # OAuth host below must appear here too.
+  #
+  # Left out on purpose: models.dev (only `freehand models --sync`), the
+  # other providers Freehand has presets for (each would need its own
+  # credential), and PyPI/GitHub (`freehand update`; recreate the sandbox
+  # from a newer kit instead).
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - api.openai.com
+          - auth.openai.com
+          - api.anthropic.com
+
+  # One service for everything Freehand sends to api.openai.com. The proxy
+  # routes a host to a single service and that service sets Authorization
+  # itself, so an `openai` API-key credential beside this one would silently
+  # never apply. Within this service the proxy prefers a stored API key and
+  # otherwise presents the captured ChatGPT sign-in; storing either one
+  # clears the other.
+  #
+  # API key: `sbx secret set freehand` on the host. OPENAI_API_KEY carries a
+  # sentinel, which is what Freehand's `auth: auto` falls back to.
+  #
+  # ChatGPT: `freehand login` inside the sandbox. Freehand's code exchange at
+  # tokenEndpoint goes through the proxy, which stores the real tokens on the
+  # host and returns the sentinels below, so ~/.freehand/auth.json holds
+  # placeholders. Freehand refreshes through the same endpoint with its own
+  # per-user client ID; the proxy swaps the refresh sentinel and captures the
+  # rotated pair. No credentialFile: Freehand's auth.json also needs that
+  # client ID and the account subject, which the proxy does not keep, so
+  # Freehand writes the file itself at sign-in.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: OpenAI for Freehand — an API key, or a ChatGPT sign-in captured from `freehand login`
+    config:
+      service: freehand
+      phase: runtime
+      apiKey:
+        name: OPENAI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.openai.com, header: Authorization, format: "Bearer %s"}
+      oauth:
+        tokenEndpoint: {host: auth.openai.com, path: /api/accounts/oauth/token}
+        resourceHosts: [api.openai.com]
+        sentinels:
+          accessToken: fh-oat01-proxy-managed
+          refreshToken: fh-ort01-proxy-managed
+
+  # API key only: Freehand's Anthropic provider sends x-api-key and has no
+  # Claude subscription sign-in. Use `freehand --provider anthropic`.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Anthropic API key for `freehand --provider anthropic`
+    config:
+      service: anthropic
+      phase: runtime
+      apiKey:
+        name: ANTHROPIC_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.anthropic.com, header: x-api-key, format: "%s"}
+
+  # Lets `freehand login` open the sign-in page in the host's browser; sbx
+  # then catches the redirect to 127.0.0.1:1455 on the host and replays it
+  # in the sandbox. Optional: without it Freehand prints the address to open
+  # by hand. sbx opens https addresses only, so `freehand web` prints its
+  # address instead.
+  - type: com.docker.sandbox/open-url@1
+    optional: true
+
+  # Freehand reads $FREEHAND_HOME/AGENTS.md for every session; a profile
+  # beside the workspace is outside the directories it searches.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: AGENTS.md
+      directory: /home/agent/.freehand
+      contentFile: ./freehand-context.md
+
+  # Freehand's own skills directory, so the host's skills store reaches it.
+  - type: com.docker.sandbox/agent-skills@1
+    optional: true
+    config:
+      path: /home/agent/.freehand/skills
+      mode: readonly
+
+  - type: com.docker.sandbox/agent-sessions@1
+    description: Drive Freehand headlessly
+    config:
+      prompt: ["-p", "{{.Prompt}}"]
+      resume: ["--resume", "{{.SessionID}}"]
+      continue: ["-c"]
+      list: [sh, -c, "freehand sessions --limit 1000 | awk '/^No sessions/ {exit} {print $1}'"]
+
+  # No acp@1 yet: `freehand acp` is on Freehand's main branch but in no
+  # release, and 0.1.3 has no such command. Declare it with the first
+  # release that ships one.
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # Register the sandbox MCP gateway with Freehand. The header keeps
+        # `${MCP_SENTINEL_TOKEN_NAME}` literal: Freehand expands it from the
+        # environment at each call, and the proxy swaps the placeholder for
+        # the real token. Adds the entry only when it is missing, so a user's
+        # edits survive restarts. A no-op when MCP is not enabled.
+        - command: |
+            set -e
+            [ -n "$MCP_GATEWAY_URL" ] || exit 0
+            cfg=/home/agent/.freehand/config.json
+            if [ -f "$cfg" ] && grep -q '"mcp-gateway"' "$cfg"; then exit 0; fi
+            FREEHAND_HOME=/home/agent/.freehand /home/agent/.local/libexec/freehand/freehand \
+              mcp add mcp-gateway --url "$MCP_GATEWAY_URL" \
+              --header 'Authorization=Bearer ${MCP_SENTINEL_TOKEN_NAME}'
+          user: agent
+          env: [MCP_GATEWAY_URL]
+          description: Register the sandbox MCP gateway with Freehand

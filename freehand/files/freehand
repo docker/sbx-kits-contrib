@@ -1,0 +1,233 @@
+#!/home/agent/.local/share/uv/tools/freehand-ai/bin/python
+"""`freehand` as seen inside a Docker sandbox.
+
+freehand/files/freehand and freehand-mixin/files/freehand are one file kept in two places, because each kit builds
+from its own directory; change both together.
+
+Every command goes to the real Freehand unchanged, except two whose browser half runs on the host:
+
+- `freehand login` (Sign in with ChatGPT). When Freehand opens the sign-in page through the sandbox, sbx listens on
+  the host for the redirect to http://127.0.0.1:1455/auth/callback and replays it inside the sandbox. A page opened
+  by hand has no such listener, so the browser stops at an address it cannot reach; pasting that address here replays
+  it instead. The code exchange that follows goes through the sandbox proxy, which keeps the real tokens on the host
+  and hands Freehand placeholders; `login` checks that only those reached ~/.freehand/auth.json.
+- `freehand web` serves on the sandbox's 127.0.0.1 and refuses a Host header other than its own address. A relay from
+  the sandbox's own address to its loopback, and a host port published to the same number, reach it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import select
+import socket
+import subprocess
+import sys
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+REAL = "/home/agent/.local/libexec/freehand/freehand"
+LOGIN_PORT = 1455
+WEB_PORT = 8123
+ACCESS_SENTINEL = "fh-oat01-proxy-managed"
+SANDBOX = os.environ.get("SANDBOX_NAME") or "<sandbox>"
+
+
+def say(text: str) -> None:
+    print(f"\033[2m{text}\033[0m" if sys.stderr.isatty() else text, file=sys.stderr, flush=True)
+
+
+def sandbox_addresses() -> list[str]:
+    """The sandbox's own IPv4 addresses, where a published port is delivered."""
+    found: list[str] = []
+    last = None
+    try:
+        lines = Path("/proc/net/fib_trie").read_text().splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        part = line.strip()
+        if part.startswith(("|--", "+--")):
+            last = part.split()[-1]
+        elif "/32 host LOCAL" in part and last and not last.startswith("127.") and last not in found:
+            found.append(last)
+    return found
+
+
+def _pipe(src: socket.socket, dst: socket.socket) -> None:
+    try:
+        while data := src.recv(65536):
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (src, dst):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+
+
+def _serve(listener: socket.socket, port: int) -> None:
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        try:
+            upstream = socket.create_connection(("127.0.0.1", port), timeout=10)
+            upstream.settimeout(None)
+        except OSError:
+            client.close()
+            continue
+        threading.Thread(target=_pipe, args=(client, upstream), daemon=True).start()
+        threading.Thread(target=_pipe, args=(upstream, client), daemon=True).start()
+
+
+def relay(port: int) -> list[socket.socket]:
+    """Forward <sandbox address>:port to 127.0.0.1:port. Binding the specific addresses, not 0.0.0.0, leaves
+    127.0.0.1:port free for Freehand's own listener."""
+    listeners = []
+    for addr in sandbox_addresses():
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((addr, port))
+            s.listen(16)
+        except OSError:
+            s.close()
+            continue
+        threading.Thread(target=_serve, args=(s, port), daemon=True).start()
+        listeners.append(s)
+    return listeners
+
+
+def port_option(args: list[str], default: int) -> tuple[int, list[str]]:
+    """The value of --port in *args*, or *default* added to them. Port 0 (any free port) counts as unset, since the
+    host has to publish the same number."""
+    for i, a in enumerate(args):
+        if a == "--port" and i + 1 < len(args) and args[i + 1].isdigit() and int(args[i + 1]):
+            return int(args[i + 1]), args
+        if a.startswith("--port=") and a[7:].isdigit() and int(a[7:]):
+            return int(a[7:]), args
+    rest = [a for i, a in enumerate(args)
+            if not a.startswith("--port=") and a != "--port" and not (i and args[i - 1] == "--port")]
+    return default, [*rest, "--port", str(default)]
+
+
+# `freehand login` options that take a value, so their values are not mistaken for the service.
+LOGIN_VALUE_OPTIONS = ("--key-env", "--region", "--resource", "--deployment", "--project", "--port")
+# Services whose login is not an API key typed into the sandbox.
+NON_KEY_SERVICES = ("chatgpt", "copilot", "vertex", "vertex-claude")
+
+
+def login_service(args: list[str]) -> str:
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in LOGIN_VALUE_OPTIONS:
+            skip = True
+        elif not a.startswith("-"):
+            return a
+    return "chatgpt"
+
+
+def replay(text: str, port: int) -> None:
+    """Send a pasted http://127.0.0.1:<port>/auth/callback?... address to the listener in this sandbox. The pasted
+    port wins: Freehand moves to a free port when *port* is taken."""
+    url = urllib.parse.urlsplit(text.strip())
+    if url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost") or url.path != "/auth/callback":
+        say("That is not the http://127.0.0.1:…/auth/callback address the browser stopped at; paste that one.")
+        return
+    try:
+        port = url.port or port
+    except ValueError:
+        say("That address has an invalid port; paste the one the browser stopped at.")
+        return
+    target = f"http://127.0.0.1:{port}/auth/callback?{url.query}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        opener.open(target, timeout=30).read()
+    except urllib.error.HTTPError as exc:
+        say(f"The sign-in listener refused that address (HTTP {exc.code}). Use the address from this sign-in.")
+    except OSError as exc:
+        say(f"Could not reach the sign-in listener ({exc.__class__.__name__}).")
+
+
+def check_placeholders() -> None:
+    home = Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
+    try:
+        data = json.loads((home / "auth.json").read_text())
+        account = data["accounts"][data["active"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if account.get("access_token") == ACCESS_SENTINEL:
+        say("The sandbox proxy holds the ChatGPT tokens; ~/.freehand/auth.json has placeholders only.")
+    elif account.get("access_token"):
+        say("Warning: a real ChatGPT token reached ~/.freehand/auth.json; the sandbox proxy did not capture it. "
+            "Run `freehand logout`, check that the kit's `freehand` credential was approved, and sign in again.")
+
+
+def login(args: list[str]) -> int:
+    service = login_service(args)
+    if service != "chatgpt":
+        if service not in NON_KEY_SERVICES or "--key-env" in args:
+            say("A key typed here is stored inside the sandbox, where anything you run can read it. "
+                "Prefer storing it on the host: `sbx secret set freehand` (OpenAI) or `sbx secret set anthropic`.")
+        return subprocess.call([REAL, "login", *args])
+    port, _ = port_option(args, LOGIN_PORT)
+    proc = subprocess.Popen([REAL, "login", *args], stdin=subprocess.DEVNULL)
+    say("If you open the sign-in page yourself and the browser then cannot reach 127.0.0.1, copy the whole address "
+        "from its address bar and paste it here.")
+    reading = sys.stdin is not None and not sys.stdin.closed
+    try:
+        while proc.poll() is None:
+            if not reading:
+                proc.wait()
+                break
+            ready, _, _ = select.select([sys.stdin], [], [], 0.5)
+            if ready:
+                line = sys.stdin.readline()
+                if not line:
+                    reading = False
+                elif line.strip():
+                    replay(line, port)
+    except KeyboardInterrupt:
+        proc.terminate()
+    code = proc.wait()
+    if code == 0:
+        check_placeholders()
+    return code
+
+
+def web(args: list[str]) -> int:
+    if any(a in ("--background", "--daemon", "--json") for a in args):
+        return subprocess.call([REAL, "web", *args])
+    port, args = port_option(args, WEB_PORT)
+    relays = relay(port)
+    say(f"To open this from your computer, publish the same port number from the host (once per sandbox):\n"
+        f"    sbx port publish {SANDBOX} {port}:{port}")
+    try:
+        return subprocess.call([REAL, "web", *args])
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        for s in relays:
+            s.close()
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["login"]:
+        return login(argv[1:])
+    if argv[:1] == ["web"]:
+        return web(argv[1:])
+    os.execv(REAL, [REAL, *argv])
+    return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
