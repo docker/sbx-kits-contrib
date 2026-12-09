@@ -127,6 +127,12 @@ kit-tck validate --layout /tmp/k 1.4.2
 
 `kit-tck` takes the **tag alone** as its last argument, not `my-kit:1.4.2`.
 
+If a workload and its `-mixin` both ship a file — each kit builds from its own directory, so a shared file exists once in each `files/` tree — keep the two copies identical. CI fails a pull request whose copies differ; check before pushing:
+
+```console
+./.github/scripts/check-sibling-files.sh my-workload
+```
+
 Two things to know before you spend time on a confusing failure:
 
 - **`kit-tck` comes from a private repository.** `docker/sandbox-kit-spec` is not public yet, and the public module proxy answers 404 for it, so that `go install` resolves direct and needs a git credential plus `GOPRIVATE=github.com/docker/*`. Without access, build your kit and stop there — the frontend validates the descriptor during the build, which is the check that catches most mistakes. CI works the same way: a pull request from a fork validates but cannot run the conformance suite.

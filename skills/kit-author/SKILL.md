@@ -35,6 +35,19 @@ that verification stage so BuildKit cannot skip the check. Testing the original
 installation can hide missing files or broken links in the staged overlay.
 Validate every published architecture. Configuration-only kits need no CLI check.
 
+## Keep files shared with the sibling kit identical
+
+A workload and its `-mixin` sibling build from separate directories, so a file
+both ship exists once in each `files/` tree. Change both copies in the same
+commit, and before pushing run:
+
+```console
+./.github/scripts/check-sibling-files.sh <kit>
+```
+
+CI fails a pull request whose two copies at the same path differ. Files only
+one of the two kits ships are not compared.
+
 ## References
 
 - **Official docs**: <https://docs.docker.com/ai/sandboxes/customize/kits/>
