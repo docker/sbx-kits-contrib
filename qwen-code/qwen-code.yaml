@@ -1,0 +1,318 @@
+# syntax=docker/sandbox-kit:3
+# Qwen Code (https://github.com/QwenLM/qwen-code), Alibaba's open-source
+# terminal coding agent, as a WORKLOAD: the sandbox boots straight into `qwen`.
+# ../qwen-code-mixin carries the same declarations in overlay form for layering
+# onto another workload.
+#
+# Written for v3 from the start, so there is no v2 to migrate from and no
+# MIGRATION NOTEs below. Every behavioral claim in these comments was checked
+# against the published @qwen-code/qwen-code package at the pinned version
+# rather than taken from its docs; the README's "How it was verified" section
+# records how.
+schemaVersion: "3"
+kind: workload
+displayName: Qwen Code
+description: >-
+  Qwen Code, Alibaba's open-source terminal coding agent, with proxy-managed
+  credentials for Alibaba Cloud Model Studio (pay-as-you-go and Coding Plan),
+  QwenCloud and OpenRouter. The sandbox boots into `qwen --yolo`.
+sourceUrl: https://github.com/QwenLM/qwen-code
+# Qwen Code's own app icon, from upstream's repository at a pinned commit so
+# the Hub logo cannot change underneath the kit.
+iconUrl: https://raw.githubusercontent.com/QwenLM/qwen-code/5d9a075087117fb7099dca79ef9ed010b99c6633/packages/desktop/src-tauri/icons/Square284x284Logo.png
+licenses: [Apache-2.0]
+
+# Qwen Code's own version, by reference -- the `version` arg below, expanded at
+# publish. One value drives the npm install, the provide and the publish tag.
+version: "${{ kit.args.version }}"
+
+args:
+  # HOW THE DEFAULT WAS DETERMINED, and how to bump it: the npm `latest`
+  # dist-tag of @qwen-code/qwen-code when this was pinned. Upstream also
+  # publishes `preview` and `nightly` tags and many experiment tags; only
+  # `latest` is a stable release. Read it with
+  #
+  #     npm view @qwen-code/qwen-code dist-tags.latest
+  #
+  # and bump ../qwen-code-mixin in the same change. Upstream releases several
+  # times a week; a stale pin keeps building, because npm serves every
+  # published version.
+  version:
+    default: "0.29.7"
+    # Stable releases only: plain three-part semver, which is also a legal
+    # SPEC-v3 provide version. Preview and nightly tags carry a suffix and are
+    # refused here on purpose.
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Qwen Code release to install from npm (@qwen-code/qwen-code)
+    buildArg: QWEN_CODE_VERSION
+
+  # Create-phase args: pick the model backend with `--kit-arg`. Each value
+  # names one of the providers Qwen Code's own `/auth` dialog offers, with the
+  # same base URL and the same API-key variable that dialog would write, so the
+  # `/auth` and `/model` screens recognize the seeded entry as theirs.
+  provider:
+    default: modelstudio-intl
+    enum:
+      - modelstudio-intl   # Alibaba Cloud Model Studio, pay-as-you-go, Singapore
+      - modelstudio-cn     # Alibaba Cloud Model Studio, pay-as-you-go, Beijing
+      - modelstudio-us     # Alibaba Cloud Model Studio, pay-as-you-go, Virginia
+      - coding-plan-intl   # Model Studio Coding Plan subscription, international
+      - coding-plan-cn     # Model Studio Coding Plan subscription, China
+      - qwencloud-intl     # QwenCloud, international
+      - qwencloud-cn       # QwenCloud, China
+      - openrouter         # OpenRouter
+    description: Model backend Qwen Code is configured for at create (see the README's provider table)
+  # Empty means "the provider's default", which the install hook below picks
+  # from the provider: qwen3.7-plus everywhere it is offered, qwen/qwen3.7-plus
+  # on OpenRouter. The pattern admits no quote, backslash or whitespace, so the
+  # value is safe inside the JSON the hook writes.
+  model:
+    default: ""
+    pattern: '^[A-Za-z0-9._:/-]*$'
+    description: Model id to select (empty picks the provider's default)
+
+provides: ["qwen-code@${{ kit.args.version }}"]
+
+capabilities:
+  # This workload is an agent sandbox: the host launches the agent rather than
+  # running the image's entrypoint as PID 1, and honors the identity the image
+  # config declares instead of assuming one.
+  - type: com.docker.sandbox/sbx@1
+
+  # Runtime only. Qwen Code is baked into the image (see qwen-code.dockerfile),
+  # so registry.npmjs.org is the builder's traffic, outside every sandbox
+  # phase, and no install hook below opens a socket -- the install phase is
+  # deliberately absent.
+  #
+  # The list is the provider endpoints and nothing else. It was confirmed by
+  # running the pinned CLI headless behind a logging proxy that refused every
+  # CONNECT: with the settings the install hook seeds, the only host it tried
+  # was the configured provider. Left out on purpose:
+  #
+  #   * *.rum.aliyuncs.com and models.dev. Upstream's defaults reach both (a
+  #     real-user-monitoring beacon and a model-catalog refresh). The seeded
+  #     privacy.usageStatisticsEnabled=false stops both, and the image's
+  #     QWEN_USAGE_STATISTICS_ENABLED=false keeps them stopped even when the
+  #     user brings their own settings.json. Allowing them would be egress the
+  #     kit has switched off.
+  #   * qwen-code-assets.oss-cn-hangzhou.aliyuncs.com. Upstream's standalone
+  #     installer, update channel and transcript-export assets. The sandbox is
+  #     recreated from the kit rather than updated in place, so the seeded
+  #     general.enableAutoUpdate=false leaves nothing to fetch there.
+  #   * A wildcard such as *.aliyuncs.com. It would cover the endpoints in one
+  #     line and also every OSS bucket on Alibaba Cloud, which is a write path
+  #     out of the sandbox. Each endpoint is named instead.
+  #   * Qwen OAuth (chat.qwen.ai and friends). Subscription sign-in is a
+  #     browser OAuth flow that leaves a real token in ~/.qwen; the kit has no
+  #     proxy-managed shape for it, so it is not offered. See the README.
+  #   * Anything a session reaches beyond the model: GitHub for git, package
+  #     registries for npx/uvx MCP servers, the base's own mirrors. Those are
+  #     the user's policy to grant, not the agent kit's.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # Model Studio pay-as-you-go: Singapore, Beijing, Virginia.
+          - dashscope-intl.aliyuncs.com
+          - dashscope.aliyuncs.com
+          - dashscope-us.aliyuncs.com
+          # Model Studio Coding Plan: international, China.
+          - coding-intl.dashscope.aliyuncs.com
+          - coding.dashscope.aliyuncs.com
+          # QwenCloud: international, China.
+          - maas.qwencloudapi.com
+          - maas.qianwenaiapi.com
+          - openrouter.ai
+
+  # Four provider services, each optional: bind the one you use with
+  # `sbx secret set <service>`, and a sandbox with none bound still creates.
+  #
+  # Every one is proxyManaged. Qwen Code resolves a provider entry's key from
+  # process.env[envKey] and refuses to start a session when that variable is
+  # unset, so the variable has to exist; it holds a sentinel and the proxy
+  # writes the real key into the Authorization header on the way out. The
+  # Bearer shape is what the pinned CLI sends: a headless run against a
+  # recording endpoint showed `Authorization: Bearer <value of envKey>`, and
+  # no other header carries the key.
+  #
+  # The env var names are upstream's, not the kit's: they are what `/auth`
+  # writes for the same providers, which is what lets it treat the seeded
+  # entries as its own.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Alibaba Cloud Model Studio (DashScope) pay-as-you-go API key
+    config:
+      service: dashscope
+      phase: runtime
+      apiKey:
+        name: DASHSCOPE_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: dashscope-intl.aliyuncs.com, header: Authorization, format: "Bearer %s"}
+          - {domain: dashscope.aliyuncs.com, header: Authorization, format: "Bearer %s"}
+          - {domain: dashscope-us.aliyuncs.com, header: Authorization, format: "Bearer %s"}
+
+  # A separate service, not a second key on `dashscope`: Coding Plan keys
+  # (sk-sp-...) are a different credential from pay-as-you-go keys -- Qwen
+  # Code's own /auth accepts them only for Coding Plan and rejects them for
+  # pay-as-you-go -- so a user may hold both, bound separately.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Alibaba Cloud Model Studio Coding Plan API key (sk-sp-...)
+    config:
+      service: bailian-coding-plan
+      phase: runtime
+      apiKey:
+        name: BAILIAN_CODING_PLAN_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: coding-intl.dashscope.aliyuncs.com, header: Authorization, format: "Bearer %s"}
+          - {domain: coding.dashscope.aliyuncs.com, header: Authorization, format: "Bearer %s"}
+
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: QwenCloud API key
+    config:
+      service: qwencloud
+      phase: runtime
+      apiKey:
+        name: QWENCLOUD_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: maas.qwencloudapi.com, header: Authorization, format: "Bearer %s"}
+          - {domain: maas.qianwenaiapi.com, header: Authorization, format: "Bearer %s"}
+
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: OpenRouter API key
+    config:
+      service: openrouter
+      phase: runtime
+      apiKey:
+        name: OPENROUTER_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: openrouter.ai, header: Authorization, format: "Bearer %s"}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # Seed ~/.qwen/settings.json from the provider and model args. Without
+        # it Qwen Code has no provider, and its env-only fallback needs three
+        # variables set together (OPENAI_API_KEY + OPENAI_MODEL +
+        # OPENAI_BASE_URL), so a bare sandbox would open on the interactive
+        # /auth dialog -- and a headless `qwen -p` would fail outright.
+        #
+        # What the file holds, and why:
+        #   * one modelProviders.openai entry: the model id, the provider's
+        #     base URL and the NAME of its key variable (envKey). Never a key:
+        #     the variable holds a proxy sentinel.
+        #   * security.auth.selectedType and model.name, which select it.
+        #   * general.enableAutoUpdate=false: the sandbox is recreated from the
+        #     kit, not updated in place, and the update host is not allowed.
+        #   * privacy.usageStatisticsEnabled=false: stops the telemetry beacon
+        #     and the models.dev refresh the network policy does not allow.
+        #
+        # A settings.json that already exists is left alone -- the user's
+        # choices win, and a home directory on a persistent volume keeps them
+        # across recreates. Delete it to re-seed from the args.
+        #
+        # The arg values pass the patterns above, which admit no quote,
+        # backslash or whitespace, so the unquoted heredoc cannot break the
+        # JSON or the shell.
+        - command: |
+            set -eu
+            cfg="$HOME/.qwen/settings.json"
+            if [ -e "$cfg" ]; then
+              echo "qwen-code kit: $cfg exists; leaving it unchanged" >&2
+              exit 0
+            fi
+            provider='${{ kit.args.provider }}'
+            model='${{ kit.args.model }}'
+            default_model=qwen3.7-plus
+            case "$provider" in
+              modelstudio-intl) url=https://dashscope-intl.aliyuncs.com/compatible-mode/v1; key=DASHSCOPE_API_KEY; label='ModelStudio Standard (Singapore)' ;;
+              modelstudio-cn)   url=https://dashscope.aliyuncs.com/compatible-mode/v1;      key=DASHSCOPE_API_KEY; label='ModelStudio Standard (Beijing)' ;;
+              modelstudio-us)   url=https://dashscope-us.aliyuncs.com/compatible-mode/v1;   key=DASHSCOPE_API_KEY; label='ModelStudio Standard (Virginia)' ;;
+              coding-plan-intl) url=https://coding-intl.dashscope.aliyuncs.com/v1; key=BAILIAN_CODING_PLAN_API_KEY; label='ModelStudio Coding Plan for Global/Intl' ;;
+              coding-plan-cn)   url=https://coding.dashscope.aliyuncs.com/v1;      key=BAILIAN_CODING_PLAN_API_KEY; label='ModelStudio Coding Plan' ;;
+              qwencloud-intl)   url=https://maas.qwencloudapi.com/compatible-mode/v1;  key=QWENCLOUD_API_KEY; label='QwenCloud (International)' ;;
+              qwencloud-cn)     url=https://maas.qianwenaiapi.com/compatible-mode/v1;  key=QWENCLOUD_API_KEY; label='QwenCloud (China)' ;;
+              openrouter)       url=https://openrouter.ai/api/v1; key=OPENROUTER_API_KEY; label=OpenRouter; default_model=qwen/qwen3.7-plus ;;
+              *) echo "qwen-code kit: unknown provider '$provider'" >&2; exit 1 ;;
+            esac
+            [ -n "$model" ] || model=$default_model
+            mkdir -p "$HOME/.qwen"
+            cat > "$cfg.tmp" <<EOF
+            {
+              "modelProviders": {
+                "openai": [
+                  {
+                    "id": "$model",
+                    "name": "[$label] $model",
+                    "envKey": "$key",
+                    "baseUrl": "$url"
+                  }
+                ]
+              },
+              "security": { "auth": { "selectedType": "openai" } },
+              "model": { "name": "$model" },
+              "general": { "enableAutoUpdate": false },
+              "privacy": { "usageStatisticsEnabled": false }
+            }
+            EOF
+            mv "$cfg.tmp" "$cfg"
+          user: agent
+          description: Seed ~/.qwen/settings.json from the provider and model args
+
+      startup:
+        # Gateway-first MCP registration. `qwen mcp add` is an upsert: on a
+        # rerun it reports the server as already configured and rewrites the
+        # entry, leaving every other key in settings.json as it was -- so this
+        # can run on every container start, which is when startup hooks run,
+        # and it follows the gateway URL if that changes. The bearer is the
+        # gateway's sentinel; the proxy substitutes the real token.
+        #
+        # Startup, not install: MCP_GATEWAY_URL is a property of the running
+        # sandbox. A no-op when MCP is not enabled.
+        - command: |
+            set -eu
+            [ -n "${MCP_GATEWAY_URL:-}" ] || exit 0
+            PATH="/usr/local/bin:$PATH"
+            qwen mcp add --scope user --transport http mcp-gateway "$MCP_GATEWAY_URL" \
+              --header "Authorization: Bearer $MCP_SENTINEL_TOKEN_NAME" >/dev/null
+          user: agent
+          env: [MCP_GATEWAY_URL, MCP_SENTINEL_TOKEN_NAME]
+          description: Register the sandbox MCP gateway with Qwen Code
+
+  # How a harness drives Qwen Code without a human at the terminal. The tail
+  # appends to the image's ENTRYPOINT, so the headless argv is
+  # `qwen --yolo -p <prompt>` -- upstream's documented headless form, and the
+  # invocation this kit's verification ran against a recording endpoint.
+  # No resume, continue or list verb: the CLI has --resume/--continue, but no
+  # headless invocation of them was exercised, and an absent verb is the
+  # truthful "unsupported".
+  - type: com.docker.sandbox/agent-sessions@1
+    description: Run one Qwen Code prompt non-interactively
+    config:
+      prompt: ["-p", "{{.Prompt}}"]
+
+  # Qwen Code loads both QWEN.md and AGENTS.md by default, from the workspace,
+  # its parents and ~/.qwen -- each placement was checked by looking for a
+  # marker in the request the CLI sent. AGENTS.md is the name the other agent
+  # workloads here own, so a host that writes one profile reaches this agent
+  # too.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: AGENTS.md
+      contentFile: ./qwen-code-context.md
+
+  # Qwen Code discovers user skills in ~/.agents/skills as well as
+  # ~/.qwen/skills (checked: a skill placed in each was advertised to the
+  # model). Readonly because Qwen Code only reads them; discovery alone does
+  # not grant access to the host's store.
+  - type: com.docker.sandbox/agent-skills@1
+    optional: true
+    config:
+      path: /home/agent/.agents/skills
+      mode: readonly
