@@ -45,6 +45,16 @@ openclaw config get gateway.mode 2>/dev/null | grep -q local || \
 openclaw config get gateway.bind 2>/dev/null | grep -q lan || \
     openclaw config set gateway.bind lan
 
+# OpenClaw looks up OpenAI's models with a hardened fetch that resolves the IP
+# itself and ignores HTTPS_PROXY, so the request skips the sandbox proxy and the
+# placeholder key is never swapped for the real one. Point OpenClaw at the proxy
+# explicitly.
+SANDBOX_PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
+if [ -n "$SANDBOX_PROXY" ] && \
+    [ "$(jq -r '.proxy.proxyUrl // empty' "$STATE_DIR/openclaw.json" 2>/dev/null)" != "$SANDBOX_PROXY" ]; then
+    openclaw config set proxy.proxyUrl "$SANDBOX_PROXY"
+fi
+
 # OpenClaw refuses any non-loopback bind that has no shared secret, exiting
 # with a config error before it ever listens, so bind=lan above makes the
 # token mandatory rather than optional. Persist it to config rather than
@@ -102,9 +112,11 @@ rm -f "$STATE_DIR/anthropic-oauth.env"
 #                    reports the provider as unconfigured instead.
 # SBX_CRED_ANTHROPIC_MODE separates apikey from none, but reports "none" for
 # oauth too, so the materialized credential file is what detects oauth.
+ANTHROPIC_BOUND=yes
 if grep -qF "$ANTHROPIC_OAUTH_SENTINEL" "$HOME/.claude/.credentials.json" 2>/dev/null; then
     printf "export ANTHROPIC_OAUTH_TOKEN=%s\\n" "$ANTHROPIC_OAUTH_SENTINEL" > "$AUTH_ENV_FILE"
 elif [ "${SBX_CRED_ANTHROPIC_MODE:-none}" = none ]; then
+    ANTHROPIC_BOUND=no
     printf "unset ANTHROPIC_API_KEY\\n" > "$AUTH_ENV_FILE"
 else
     rm -f "$AUTH_ENV_FILE"
@@ -123,6 +135,11 @@ if [ -f "$AUTH_ENV_FILE" ]; then
         printf "[ -f %s ] && . %s\\n" "$AUTH_ENV_FILE" "$AUTH_ENV_FILE" >> "$HOME/.profile"
     fi
 fi
+
+# Default the model to a bound provider, before the gateway reads its config:
+# OpenClaw only lists models for configured providers, so a default on an
+# unbound one leaves a host with only, say, an OpenAI key unable to chat.
+OPENCLAW_ANTHROPIC_BOUND=$ANTHROPIC_BOUND sh "$(dirname "$0")/openclaw-select-model.sh" || true
 
 # Tool calls run in a nested Docker container (agents.defaults.sandbox in the
 # shipped openclaw.json). OpenClaw only inspects the image and errors when it is

@@ -45,7 +45,8 @@ container restart loop.
   playwright's installer takes a relocation flag. OpenClaw 2026.9.3 requires
   Node `>=24.16.0 <25 || >=26.1.0`; Node 24 is the supported line, pinned by
   major so rebuilds pick up newer compatible 24.x releases.
-- The proxy-managed `anthropic` credential (API key or claude.ai OAuth), the
+- The proxy-managed `anthropic` credential (API key or claude.ai OAuth) and
+  the optional `google`, `groq`, `openai` and `xai` credentials, the
   gateway port (18789), the gateway-bootstrap startup hook, and the hook that
   registers the sandbox MCP gateway when there is one.
 

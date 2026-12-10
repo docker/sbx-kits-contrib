@@ -62,6 +62,16 @@ capabilities:
           # openrouter/...`). Confirmed necessary via a real e2e run under
           # deny-all.
           - openrouter.ai
+          # Every domain the google, groq, openai and xai credentials below
+          # inject into, for the same deny-all reason.
+          - aiplatform.googleapis.com
+          - generativelanguage.googleapis.com
+          - oauth2.googleapis.com
+          - vertexai.googleapis.com
+          - api.groq.com
+          - api.openai.com
+          - openai.com
+          - api.x.ai
           # Deliberately absent: catalog.openclaw.ai, the warn-only startup
           # model/pricing catalog refresh, and telemetry.openclaw.ai. This kit
           # does not widen credential-adjacent egress for optional pricing
@@ -146,6 +156,62 @@ capabilities:
               expiresAt: "{{.ExpiresAt}}"
               scopes: "{{.Scopes}}"
 
+  # The other providers OpenClaw supports. Each is optional, like anthropic:
+  # any one is enough, and openclaw-select-model.sh points the default model at
+  # one the host bound. Inject rules match the opencode kit's; env var names are
+  # the ones OpenClaw reads for each provider.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Google Gemini API access
+    config:
+      service: google
+      phase: runtime
+      apiKey:
+        name: GEMINI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: aiplatform.googleapis.com, header: x-goog-api-key, format: '%s'}
+          - {domain: generativelanguage.googleapis.com, header: x-goog-api-key, format: '%s'}
+          - {domain: oauth2.googleapis.com, header: x-goog-api-key, format: '%s'}
+          - {domain: vertexai.googleapis.com, header: x-goog-api-key, format: '%s'}
+
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Groq API access
+    config:
+      service: groq
+      phase: runtime
+      apiKey:
+        name: GROQ_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.groq.com, header: Authorization, format: 'Bearer %s'}
+
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: OpenAI API access
+    config:
+      service: openai
+      phase: runtime
+      apiKey:
+        name: OPENAI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.openai.com, header: Authorization, format: 'Bearer %s'}
+          - {domain: openai.com, header: Authorization, format: 'Bearer %s'}
+
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: xAI API access
+    config:
+      service: xai
+      phase: runtime
+      apiKey:
+        name: XAI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.x.ai, header: Authorization, format: 'Bearer %s'}
+
   - type: com.docker.sandbox/lifecycle@1
     config:
       startup:
@@ -201,13 +267,15 @@ capabilities:
         # because the script honors it, so an operator overriding the port in
         # the sandbox environment gets the gateway they asked for rather than
         # one bound somewhere else. SBX_CRED_ANTHROPIC_MODE is the apikey/none
-        # discriminator. $HOME and $PATH are platform baseline. DOCKER_HOST is
+        # discriminator; the other SBX_CRED_*_MODE variables tell
+        # openclaw-select-model.sh which providers are bound, and HTTPS_PROXY
+        # is handed to OpenClaw's own fetch for OpenAI's model list. $HOME and $PATH are platform baseline. DOCKER_HOST is
         # declared because the script pulls the nested tool-call image.
         - command:
             - sh
             - /home/agent/.local/bin/openclaw-gateway-up.sh
           user: "1000"
-          env: [OPENCLAW_STATE_DIR, OPENCLAW_GATEWAY_PORT, SBX_CRED_ANTHROPIC_MODE, DOCKER_HOST]
+          env: [OPENCLAW_STATE_DIR, OPENCLAW_GATEWAY_PORT, SBX_CRED_ANTHROPIC_MODE, SBX_CRED_GOOGLE_MODE, SBX_CRED_GROQ_MODE, SBX_CRED_OPENAI_MODE, SBX_CRED_XAI_MODE, HTTPS_PROXY, https_proxy, DOCKER_HOST]
           description: Start the OpenClaw gateway so the published port and CLI work without attaching the TUI
 
   # Recorded working non-interactive invocation, carried over from the v2 TCK
