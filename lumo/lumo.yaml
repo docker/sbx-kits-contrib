@@ -1,0 +1,147 @@
+# syntax=docker/sandbox-kit:3
+# Lumo Code (https://developer.proton.me/lumo-code) as a standalone workload.
+# The image is built from lumo.dockerfile.
+schemaVersion: "3"
+displayName: Lumo Code
+# Under Docker Hub's 100-byte short-description limit.
+description: >-
+  Proton's privacy-first coding agent, with the Lumo API key kept on the host
+  by the sandbox proxy.
+sourceUrl: https://developer.proton.me/lumo-code
+iconUrl: https://developer.proton.me/assets/img/lumo-cat-icon.svg
+
+kind: workload
+
+version: "${{ kit.args.version }}"
+
+# To bump Lumo Code, change together: this default, LUMO_VERSION and both
+# digests in lumo.dockerfile, and the same in ../lumo-mixin.
+args:
+  version:
+    default: "0.6.1"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Lumo Code release to install
+    buildArg: LUMO_VERSION
+  # Set with --kit-arg when the sandbox is created. The install hook writes
+  # model and privacy into ~/.lumo; empty or off writes nothing.
+  model:
+    default: ""
+    pattern: '^[A-Za-z0-9._-]*$'
+    description: Lumo model to start with (~/.lumo/config.json `model`), e.g. lumo-max; empty keeps Lumo Code's default
+  privacy:
+    default: "off"
+    enum: ["off", "on"]
+    description: Start with privacy mode on (~/.lumo/privacy.json `enabled`), masking personal data before requests leave the sandbox
+  # Lumo has only a --reasoning flag (no config key or env var), so the
+  # ENTRYPOINT adds it when this is on.
+  reasoning:
+    default: "off"
+    enum: ["off", "on"]
+    description: Start Lumo Code with --reasoning, so the model thinks before it answers
+    env: LUMO_KIT_REASONING
+
+provides: ["lumo@${{ kit.args.version }}"]
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1
+
+  # Lumo's API only. Left out on purpose: the update host (updates are off),
+  # sign-in hosts (API key only), the privacy model download, other providers,
+  # and MCP servers (reached through the sandbox MCP gateway).
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - lumo.proton.me
+
+  # LUMO_API_KEY holds a placeholder, which puts Lumo Code in API-key mode; the
+  # proxy swaps in the real key (`sbx secret set lumo`). Optional like every
+  # other agent kit's credential, so a sandbox starts without one.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Lumo API key, added by the proxy to requests to lumo.proton.me
+    config:
+      service: lumo
+      phase: runtime
+      apiKey:
+        name: LUMO_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: lumo.proton.me, header: Authorization, format: "Bearer %s"}
+
+  # Lumo reads instructions only from the project's AGENTS.md and from
+  # ~/.lumo/memory.md, so the guidance goes to the latter.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: memory.md
+      directory: /home/agent/.lumo
+      contentFile: ./lumo-context.md
+
+  - type: com.docker.sandbox/agent-skills@1
+    optional: true
+    config:
+      path: /home/agent/.lumo/skills
+      mode: readonly
+
+  # Appended to the ENTRYPOINT. No `list`: `lumo sessions` prints a tree, not
+  # bare IDs.
+  - type: com.docker.sandbox/agent-sessions@1
+    description: Drive Lumo Code headlessly
+    config:
+      prompt: ["-p", "{{.Prompt}}"]
+      resume: ["-r", "{{.SessionID}}"]
+      continue: ["-c"]
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # Once, at create, so settings the user changes later in a session are
+        # kept. Existing files are merged with jq, or left alone if jq is
+        # missing.
+        - command: |
+            set -e
+            model='${{ kit.args.model }}'
+            privacy='${{ kit.args.privacy }}'
+            mkdir -p "$HOME/.lumo"
+            put() {
+              f="$HOME/.lumo/$1"
+              if [ ! -s "$f" ]; then
+                printf '%s\n' "$3" > "$f"
+              elif command -v jq >/dev/null 2>&1; then
+                jq "$2" "$f" > "$f.tmp"
+                mv "$f.tmp" "$f"
+              else
+                echo "lumo kit: $f exists and jq is not installed; add $3 to it yourself" >&2
+              fi
+            }
+            [ -z "$model" ] || put config.json ".model = \"$model\"" "{\"model\": \"$model\"}"
+            [ "$privacy" != on ] || put privacy.json '.enabled = true' '{"enabled": true}'
+          user: agent
+          description: Apply the model and privacy kit args to Lumo Code's settings
+      startup:
+        # Register the sandbox MCP gateway in ~/.lumo/mcp.json, unless an
+        # mcp-gateway entry already exists. Written directly because
+        # `lumo mcp add` tests the connection and can open a browser.
+        - command: |
+            set -e
+            [ -n "$MCP_GATEWAY_URL" ] || exit 0
+            cfg="$HOME/.lumo/mcp.json"
+            mkdir -p "$HOME/.lumo"
+            if [ ! -s "$cfg" ]; then
+              printf '{\n  "lumoDesktop": false,\n  "mcpServers": {\n    "mcp-gateway": {\n      "url": "%s",\n      "headers": {"Authorization": "Bearer %s"}\n    }\n  }\n}\n' \
+                "$MCP_GATEWAY_URL" "$MCP_SENTINEL_TOKEN_NAME" > "$cfg"
+              exit 0
+            fi
+            grep -q '"mcp-gateway"' "$cfg" && exit 0
+            if ! command -v jq >/dev/null 2>&1; then
+              echo "lumo kit: $cfg exists and jq is not installed; add the mcp-gateway server with: lumo mcp add -H 'Authorization: Bearer $MCP_SENTINEL_TOKEN_NAME' mcp-gateway $MCP_GATEWAY_URL" >&2
+              exit 0
+            fi
+            jq --arg url "$MCP_GATEWAY_URL" --arg auth "Bearer $MCP_SENTINEL_TOKEN_NAME" '
+              (if has("lumoDesktop") then . else .lumoDesktop = false end)
+              | .mcpServers["mcp-gateway"] = {url: $url, headers: {Authorization: $auth}}
+            ' "$cfg" > "$cfg.tmp"
+            mv "$cfg.tmp" "$cfg"
+          user: agent
+          env: [MCP_GATEWAY_URL, MCP_SENTINEL_TOKEN_NAME]
+          description: Register the sandbox MCP gateway with Lumo Code
