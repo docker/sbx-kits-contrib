@@ -65,9 +65,10 @@ name: Build and publish kits
 
 on:
   push:
-    # v3 publishes to its own coordinates (sbx/<kit>, no suffix), so the two
-    # branches never write the same repository.
-    branches: [main, v3]
+    # Only `main` publishes. The v2 kits are frozen on the `v2` branch, and
+    # their repositories (sbx/<kit>-kit, sbx/<kit>-image) carry a suffix these
+    # never use, so nothing here writes over them.
+    branches: [main]
   pull_request:
   # Nightly, because these images track moving upstreams rather than frozen
   # ones: agents are typically installed from a `latest` channel and bases are
@@ -88,7 +89,7 @@ on:
   workflow_dispatch:
     inputs:
       no-cache:
-        description: Rebuild without the layer cache, as the nightly does. The nightly bridge on main sets this for v3.
+        description: Rebuild without the layer cache, as the nightly does.
         type: boolean
         default: false
 
@@ -97,7 +98,7 @@ on:
 # to a pull request cancels that PR's previous run; running pushes, nightlies
 # and dispatches are never cancelled. GitHub keeps only one pending run per
 # group, so a newer run replaces an older pending one, whatever its trigger
-# (the nightly and the nightly-bridge dispatch included). A replacing push
+# (the nightly included). A replacing push
 # rebuilds only what it changed, so kits only the dropped run covered publish
 # on the next nightly.
 concurrency:
@@ -179,7 +180,8 @@ jobs:
         # PUSHED (`isBaseSameAsHead`, src/main.ts at the pinned commit); left
         # empty it falls back to the repository's DEFAULT branch instead, and
         # on any other branch that is a `main...<branch>` diff of everything
-        # the branch has ever added. On `v3` that matched the shared filters,
+        # the branch has ever added. While these kits lived on a `v3` branch,
+        # before it became `main`, that matched the shared filters,
         # so every push rebuilt every kit whatever it touched. On `main` the
         # fallback happens to equal the ref being pushed, which is why the
         # empty value looked correct.
@@ -253,10 +255,9 @@ jobs:
           # calls produces no builds, so the publish job does not run at all —
           # not even as a dry run — and the PR that changes the publishing
           # logic is the one PR that never exercises it.
-          shared_filters=$(printf 'shared:\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s' \
+          shared_filters=$(printf 'shared:\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s' \
             '  - ".github/workflows/build-and-publish-kits.yml"' \
             '  - ".github/workflows/publish-one-kit.yml"' \
-            '  - ".github/workflows/release-kit.yml"' \
             '  - "scripts/check-kit-name.sh"' \
             '  - "scripts/discover-kits.sh"' \
             '  - "scripts/kit-dependents.sh"' \

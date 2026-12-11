@@ -9,7 +9,7 @@ name: Sibling kit files
 
 on:
   push:
-    branches: [main, v3]
+    branches: [main]
     paths: ["*/files/**", ".github/scripts/check-sibling-files.sh", ".github/workflows/sibling-files.yml"]
   pull_request:
     paths: ["*/files/**", ".github/scripts/check-sibling-files.sh", ".github/workflows/sibling-files.yml"]

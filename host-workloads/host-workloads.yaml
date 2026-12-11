@@ -5,7 +5,7 @@ schemaVersion: "3"
 kind: mixin
 displayName: Windows host workloads
 description: Lets the agent run approved commands natively on the Windows host, in a container limited to the workspace and the sandbox's network policy.
-sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/v3/host-workloads
+sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/main/host-workloads
 licenses: [Apache-2.0]
 
 version: "0.1.0"

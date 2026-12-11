@@ -1,7 +1,7 @@
 # syntax=docker/sandbox-kit:3
-# Migration of this kit's v2 spec.yaml (added to main in #328, after the v3
-# branch forked). Every v2 stanza lands somewhere deliberate; the deltas are
-# marked MIGRATION NOTE inline.
+# Migration of this kit's v2 spec.yaml (added in #328 to what is now the `v2`
+# branch, after the v3 kits forked from it). Every v2 stanza lands somewhere
+# deliberate; the deltas are marked MIGRATION NOTE inline.
 schemaVersion: "3"
 kind: mixin
 displayName: Firecrawl (live web access)

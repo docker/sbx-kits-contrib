@@ -30,7 +30,7 @@ kind: mixin
 # past its reason refuses compositions in exchange for nothing.
 
 # Which Gitea instance this sandbox talks to. Overridable at install time:
-#   sbx run --kit docker.io/sbx/gitea-kit:latest --kit-arg gitea.host=git.example.com claude
+#   sbx run --kit docker.io/sbx/gitea:latest --kit-arg gitea.host=git.example.com claude
 #
 # No `env:` and no `buildArg:`. There is nothing in the container that
 # reads a GITEA_HOST variable — `tea` learns the instance from the config

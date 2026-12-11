@@ -121,9 +121,8 @@ esac
 
 ref="${REGISTRY}/${IMAGE_NAMESPACE}/${kit}"
 
-# One resolver for the publish tag and for the release-tag check, so a released
-# version and a published one cannot mean different things. See kit-version.sh
-# for the rule and why it has four sources.
+# One resolver for the publish tag. See kit-version.sh for the rule and why it
+# has four sources.
 version=$("$SCRIPT_DIR/kit-version.sh" "$kit") ||
   die "cannot resolve a version for '$kit' — see above"
 
@@ -169,13 +168,14 @@ else
   args+=(--sbom=false)
 fi
 
-# MOVE_LATEST=false is for the release path, and the reason is a footgun rather
-# than a preference. A `<kit>/vX.Y.Z` tag can sit on a commit that is not main's
-# tip; publishing the rolling tag from it would move `latest` BACKWARD onto an
-# older build, silently, for everyone who installs the kit without pinning.
-# The rolling tag follows main, which is the branch every kit here is tested
-# against on every PR. A release is a named point someone chose to pin, which
-# is the opposite of rolling.
+# MOVE_LATEST=false is for a hand-run publish from a commit that is not main's
+# tip, and the reason is a footgun rather than a preference: publishing the
+# rolling tag from such a commit would move `latest` BACKWARD onto an older
+# build, silently, for everyone who installs the kit without pinning. The
+# rolling tag follows main, which is the branch every kit here is tested
+# against on every PR.
+# No workflow sets it: publish-one-kit.yml leaves the default, so every publish
+# from main moves `latest`.
 if [ "$MOVE_LATEST" = "true" ]; then
   args+=(-t "${ref}:${IMAGE_TAG_LATEST}")
 fi
@@ -231,7 +231,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       echo "- \`${ref}:${IMAGE_TAG_LATEST}\` — rolling"
     else
       echo ""
-      echo "_The rolling \`${IMAGE_TAG_LATEST}\` tag was not moved — it follows the branch, not releases._"
+      echo "_The rolling \`${IMAGE_TAG_LATEST}\` tag was not moved — MOVE_LATEST was not `true`._"
     fi
     echo ""
     if [ "$sbom_enabled" = "true" ]; then

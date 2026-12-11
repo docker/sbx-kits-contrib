@@ -21,7 +21,7 @@ kind: workload
 version: "${{ kit.args.version }}"
 
 # The agent profile Vibe starts with. Overridable at install time:
-#   sbx run --kit docker.io/sbx/vibe-kit:latest --kit-arg agent=plan vibe
+#   sbx run --kit-arg agent=plan docker.io/sbx/vibe:latest
 #
 # MIGRATION NOTE: this is the one arg in this group whose phase had to be
 # chosen rather than carried. v2 substituted it straight into

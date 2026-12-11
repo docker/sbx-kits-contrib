@@ -29,7 +29,7 @@ name: Kit TCK
 
 on:
   push:
-    branches: [main, v3]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -80,7 +80,8 @@ jobs:
         # PUSHED (`isBaseSameAsHead`, src/main.ts at the pinned commit); left
         # empty it falls back to the repository's DEFAULT branch instead, and
         # on any other branch that is a `main...<branch>` diff of everything
-        # the branch has ever added. On `v3` that matched the shared filters,
+        # the branch has ever added. While these kits lived on a `v3` branch,
+        # before it became `main`, that matched the shared filters,
         # so every push rebuilt every kit whatever it touched. On `main` the
         # fallback happens to equal the ref being pushed, which is why the
         # empty value looked correct.
