@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/picoclaw`](https://hub.docker.com/r/sbx/picoclaw) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/picoclaw)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `picoclaw` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/picoclaw-image
 
 Base image for the PicoClaw kit for

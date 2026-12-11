@@ -3,7 +3,7 @@ kind: mixin
 name: kernel
 displayName: Kernel Browser
 description: Cloud-hosted Chromium for AI agents with stealth, managed auth, and live session replay
-sourceURL: https://github.com/docker/sbx-kits-contrib/tree/main/kernel
+sourceURL: https://github.com/docker/sbx-kits-contrib/tree/v2/kernel
 licenses:
   - Apache-2.0
 permissions:

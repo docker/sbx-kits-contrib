@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/gstack`](https://hub.docker.com/r/sbx/gstack) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/gstack)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `gstack` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/gstack-image
 
 Base image for the gstack agent kit for

@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/gitlab`](https://hub.docker.com/r/sbx/gitlab) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/gitlab)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=gitlab` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # gitlab — GitLab CLI
 
 A mixin kit that installs the [GitLab CLI (`glab`)](https://gitlab.com/gitlab-org/cli) and wires up personal access token (PAT) authentication through the sandbox proxy. Pairs with any base agent (claude, codex, gemini, …). Targets gitlab.com out of the box and any self-managed instance via the `host` argument.
@@ -12,7 +18,7 @@ Either way, the PAT (needs the `api` scope) is stored once on the host and never
 
 ```console
 sbx secret set gitlab
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab" claude
 ```
 
 That is the whole setup — `gitlab.com` is the default `host`, so no arguments are needed.
@@ -24,7 +30,7 @@ Bind a PAT from your instance under its own service name, then pass the host:
 ```console
 sbx secret set gitlab-acme        # PAT minted on gitlab.acme.example
 sbx run \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab" \
   --kit-arg host=gitlab.acme.example \
   --kit-arg service=gitlab-acme \
   claude
@@ -113,8 +119,8 @@ host-key verification doesn't hang on a missing TTY:
 
 ```console
 sbx run \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab" \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab-ssh" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab-ssh" \
   claude
 ```
 
@@ -122,8 +128,8 @@ For a self-managed instance, pass the host to both kits and give `gitlab-ssh` th
 
 ```console
 sbx run \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab" \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab-ssh" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab-ssh" \
   --kit-arg host=gitlab.acme.example \
   --kit-arg service=gitlab-acme \
   --kit-arg "hostKey=ssh-ed25519 AAAAC3Nz..." \

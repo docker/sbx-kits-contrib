@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/codex`](https://hub.docker.com/r/sbx/codex) instead**, the Sandbox Kit v3 version, maintained as a Docker Hardened Image.
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=codex` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # codex
 
 A standalone sandbox kit (`kind: sandbox`, `schemaVersion: "2"`) for
@@ -33,7 +39,7 @@ sbx run --kit "docker.io/sbx/codex-kit:latest" codex
 Or from a git URL targeting this repo:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=codex" codex
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=codex" codex
 ```
 
 Or with a local clone of this repo:

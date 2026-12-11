@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued.** There is no Sandbox Kit v3 version under this name in this repository; the current kits are listed on [`main`](https://github.com/docker/sbx-kits-contrib/tree/main).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=gemini` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # Gemini CLI
 
 > **Deprecated.** Gemini CLI is deprecated in favour of Google Antigravity. This kit exists so `sbx run gemini` keeps working. For new sandboxes use the [`antigravity`](../antigravity) kit. It uses the same `google` credential, so `sbx secret set google` carries over.
@@ -15,7 +21,7 @@ sbx run --kit "docker.io/sbx/gemini-kit:latest" gemini
 Or load it directly from this repository:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gemini" gemini
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gemini" gemini
 ```
 
 Or use a local clone:

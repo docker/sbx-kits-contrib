@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/claude-acp`](https://hub.docker.com/r/sbx/claude-acp) instead**, the Sandbox Kit v3 version, maintained as a Docker Hardened Image.
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=claude-acp` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # claude-acp
 
 Run the Claude ACP adapter inside a Docker Sandbox.
@@ -46,7 +52,7 @@ sbx create --kit "docker.io/sbx/claude-acp-kit:latest" --name my-task claude /pa
 Or from a git URL targeting this repo:
 
 ```console
-sbx create --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=claude-acp" --name my-task claude /path/to/task
+sbx create --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=claude-acp" --name my-task claude /path/to/task
 ```
 
 Run the adapter over stdio:

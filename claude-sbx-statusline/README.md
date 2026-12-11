@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/claude-sbx-statusline`](https://hub.docker.com/r/sbx/claude-sbx-statusline) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/claude-sbx-statusline)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=claude-sbx-statusline` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # claude-sbx-statusline
 
 A two-line [Claude Code status line](https://docs.claude.com/en/docs/claude-code/statusline)
@@ -37,7 +43,7 @@ sbx run claude --kit "docker.io/sbx/claude-sbx-statusline-kit:latest" .
 Or pull it straight from this repo over git (pinned by ref):
 
 ```console
-sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=claude-sbx-statusline" .
+sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=claude-sbx-statusline" .
 ```
 
 Or with a local clone of this repo:

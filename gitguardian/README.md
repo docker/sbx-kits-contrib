@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/gitguardian`](https://hub.docker.com/r/sbx/gitguardian) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/gitguardian)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=gitguardian` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # gitguardian - GitGuardian secret scanning (ggshield)
 
 A mixin kit that installs [GitGuardian](https://www.gitguardian.com/)'s [`ggshield`](https://github.com/GitGuardian/ggshield) secret scanner into a Claude Code sandbox and wires it in as the **agent's own AI hook**, so the agent's actions are scanned for hardcoded secrets automatically, and the GitGuardian API key never enters the container.
@@ -23,7 +29,7 @@ sbx run --kit "docker.io/sbx/gitguardian-kit:latest" claude
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitguardian" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitguardian" claude
 sbx run --kit ./gitguardian/ claude
 ```
 

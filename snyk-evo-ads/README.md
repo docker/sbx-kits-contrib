@@ -1,3 +1,9 @@
+> **This v2 kit has moved. Use [`snyk/snyk-evo-ads`](https://hub.docker.com/r/snyk/snyk-evo-ads) instead**, published by Snyk and maintained at [github.com/snyk/evo-ads-sbx-kit](https://github.com/snyk/evo-ads-sbx-kit).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=snyk-evo-ads` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # snyk-evo-ads
 
 A Docker Sandboxes mixin (`kind: mixin`), requiring **sbx 0.39.0 or later**.
@@ -19,7 +25,7 @@ sbx run claude --kit ./snyk-evo-ads/
 Or directly from the repo, without cloning:
 
 ```bash
-sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=snyk-evo-ads"
+sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=snyk-evo-ads"
 ```
 
 If your network uses TLS interception, [stage your corporate root

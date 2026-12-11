@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/qemu`](https://hub.docker.com/r/sbx/qemu) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/qemu)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=qemu` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # qemu
 
 A mixin kit that registers **QEMU user-mode emulators** with the kernel's `binfmt_misc` using Docker ([`tonistiigi/binfmt`](https://github.com/tonistiigi/binfmt)) — the same mechanism `docker buildx` uses for cross-platform builds. Once composed onto a Docker-in-Docker agent, the sandbox can **run and build container images for non-native CPU architectures** (for example `linux/arm64` on an amd64 host, and vice versa).
@@ -11,7 +17,7 @@ sbx run claude --kit "docker.io/sbx/qemu-kit:latest" .
 Or straight from this repository over git:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=qemu" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=qemu" claude
 ```
 
 Or with a local clone of this repo:

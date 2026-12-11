@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/dynatrace`](https://hub.docker.com/r/sbx/dynatrace) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/dynatrace)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=dynatrace` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # dynatrace - Dynatrace SaaS via the hosted Remote MCP server
 
 A mixin kit that wires an agent to a [Dynatrace](https://www.dynatrace.com/) SaaS environment through the official **hosted Dynatrace Remote MCP server** (nothing is installed in the sandbox): list problems, security vulnerabilities and exceptions, find entities, and run DQL against Grail. The kit holds no token; it is stored on the host and injected by the sbx proxy on the wire.
@@ -26,7 +32,7 @@ sbx run --kit "docker.io/sbx/dynatrace-kit:latest" --kit-arg dynatrace.environme
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=dynatrace" --kit-arg dynatrace.environment=https://abc12345.apps.dynatrace.com claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=dynatrace" --kit-arg dynatrace.environment=https://abc12345.apps.dynatrace.com claude
 sbx run --kit ./dynatrace/ --kit-arg dynatrace.environment=https://abc12345.apps.dynatrace.com claude
 ```
 

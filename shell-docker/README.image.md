@@ -1,3 +1,9 @@
+> **This image is discontinued.** There is no Sandbox Kit v3 version under this name in this repository; the current kits are listed on [`main`](https://github.com/docker/sbx-kits-contrib/tree/main).
+>
+> It is the base image of the frozen Sandbox Kit v2 `shell-docker` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/shell-docker-image
 
 Base image for the `shell-docker` kit for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/): the [`sbx/shell-image`](https://hub.docker.com/r/sbx/shell-image) sandbox with a Docker engine.

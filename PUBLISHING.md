@@ -1,5 +1,31 @@
 # Publishing kit images
 
+> [!WARNING]
+> **This branch (`v2`) is discontinued: nothing is published from it any more.**
+> The publishing workflows described below were removed, so no push, schedule,
+> tag or manual run builds or publishes a v2 kit.
+>
+> - **Use the v3 kits instead:** `docker.io/sbx/<kit>`. Their sources are on
+>   [`main`](https://github.com/docker/sbx-kits-contrib/tree/main). Kits that moved to the Docker Hardened Images
+>   catalog only have a README there, and `gemini` and `shell-docker` have no
+>   v3 kit in this repository.
+> - **sbx does not mix v2 and v3 kits in one sandbox**, and the built-in agents
+>   are v3 kits. A kit from this branch
+>   (`git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=<kit>`) is
+>   only an option when every kit in the sandbox, the agent included, is v2.
+> - **What this branch published to Docker Hub stays as it is.** The
+>   `sbx/<kit>-kit` artifacts were last published on 2026-12-09. The nightly
+>   build had been failing since 2026-11-25, and the `sbx/<kit>-image` base
+>   images get no more base image, package or agent updates.
+> - **The v2 TCK in [`tck/`](./tck) on this branch is newer than the copy on
+>   `main`.** To validate a v2 kit, use this one.
+> - Details and what to change on your side: [#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+>
+> v3 kits publish as `docker.io/sbx/<kit>`: see
+> [`PUBLISHING.md` on `main`](https://github.com/docker/sbx-kits-contrib/blob/main/PUBLISHING.md).
+> The rest of this document describes how v2 publishing worked when the branch
+> was frozen.
+
 Applies to any kit that **builds its own image** — a kit directory containing
 both a `spec.yaml` and a `Dockerfile`. Most kits here are `kind: mixin` and
 layer onto the image of the agent they are composed with; they publish nothing
