@@ -292,6 +292,25 @@ worth clearing (`sbx secret rm -g --host api.anthropic.com`): it cannot
 authenticate anything here, and it makes `sbx secret ls` read as though a
 credential is configured when the one that counts is not.
 
+### Other model providers
+
+Google, Groq, OpenAI and xAI keys work too: `sbx secret set google` (or
+`groq`, `openai`, `xai`) binds one, and any one provider is enough. Each is a
+plain API key, sentinelled and swapped by the proxy like the Anthropic key, on
+the hosts its credential entry names.
+
+OpenClaw only lists models for providers it has a key for, and its default
+model is an Anthropic one, so on a host without Anthropic the model picker
+would offer nothing. Before the gateway starts, `openclaw-select-model.sh`
+points `agents.defaults.model.primary` at a bound provider, in this order:
+Anthropic, OpenAI, Google, xAI, Groq. It only replaces a default it could have
+written itself, so a model picked with `/model` survives a restart.
+
+OpenClaw fetches OpenAI's model list with its own HTTP client, which ignores
+`HTTPS_PROXY`, so the request would bypass the proxy and reach OpenAI with the
+placeholder key. The bootstrap sets OpenClaw's `proxy.proxyUrl` to the sandbox
+proxy so it goes through.
+
 ### Barebones sandbox: no credential yet
 
 With no `anthropic` secret the sandbox still receives the
