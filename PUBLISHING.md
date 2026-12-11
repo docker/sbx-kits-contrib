@@ -4,6 +4,8 @@
 > **This branch (`v2`) is discontinued: nothing is published from it any more.**
 > The publishing workflows described below were removed, so no push, schedule,
 > tag or manual run builds or publishes a v2 kit.
+> The Docker Hub pages are no longer synced either: they show the READMEs as
+> they were at the last sync.
 >
 > - **Use the v3 kits instead:** `docker.io/sbx/<kit>`. Their sources are on
 >   [`main`](https://github.com/docker/sbx-kits-contrib/tree/main). Kits that moved to the Docker Hardened Images
