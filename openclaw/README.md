@@ -232,8 +232,11 @@ registers it as the `mcp-gateway` server in `~/.openclaw/openclaw.json` and adds
 `mcp-gateway__*` to `tools.sandbox.tools.alsoAllow`, because every turn runs in
 OpenClaw's tool sandbox and its tool policy lists no MCP tools by default.
 `openclaw mcp list` shows the entry and `openclaw mcp probe` lists the tools
-behind it. The hook only sets the entry's address and bearer, so other settings
-on it survive a restart. Without a gateway it does nothing.
+behind it. The hook sets the entry's address, bearer, and a 30-second request
+timeout (`requestTimeoutMs: 30000`). The explicit timeout also covers tool
+discovery, which otherwise defaults to 1.5 seconds and can time out before a
+hosted gateway returns its catalog. Other settings survive a restart. Without
+a gateway it does nothing.
 
 ## How auth works
 
