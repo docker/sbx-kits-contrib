@@ -6,8 +6,8 @@ version: "0.1.0"
 displayName: Visual Studio Code
 description: >-
   Install VS Code and open the sandbox workspace in a window on the host.
-  Requires --display when creating the sandbox.
 capabilities:
+  - type: com.docker.sandbox/display@1
   - type: com.docker.sandbox/network-policy@1
     config:
       install:
@@ -56,10 +56,9 @@ capabilities:
         If the user closes the VS Code window and wants to reopen it, run
         `code &` from any terminal inside the sandbox.
 
-        If the VS Code window is not visible at all, check that `--display`
-        was passed at sandbox creation time and that the host compositor is
-        running. The process runs backgrounded; it does not produce a log
-        file by default.
+        If the VS Code window is not visible at all, check that the user
+        approved the display when the sandbox was created. The process runs
+        backgrounded; it does not produce a log file by default.
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
@@ -95,11 +94,10 @@ capabilities:
             #!/bin/sh
             if [ ! -S /run/display/wayland-0 ]; then
               echo "code: display socket not found at /run/display/wayland-0" >&2
-              echo "This sandbox was not created with --display." >&2
+              echo "This sandbox has no display." >&2
               echo "" >&2
-              echo "To fix, enable the experimental display feature and recreate:" >&2
-              echo "  sbx settings set platform.allowExperimentalFeatures true" >&2
-              echo "  sbx settings set feature.sandbox-display true" >&2
+              echo "To fix, recreate it and approve the display when asked, or" >&2
+              echo "approve it up front with --display:" >&2
               echo "  sbx run claude --display --kit <this-kit> <workspace>" >&2
               exit 1
             fi
