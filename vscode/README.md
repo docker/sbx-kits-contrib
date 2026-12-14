@@ -21,7 +21,9 @@ capability. Compose it with a v3 agent kit, such as the published `claude` or
 
 The kit declares `display@1`, so `sbx` asks you to approve a display when you
 create the sandbox. Pass `--display` to approve it up front, for example when
-there is no terminal to answer the question.
+there is no terminal to answer the question. The display is optional: if you
+decline it, or there is no terminal and no `--display`, the sandbox still
+starts, but without the VS Code window.
 
 ## Usage
 

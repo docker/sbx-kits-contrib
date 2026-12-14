@@ -8,6 +8,11 @@ description: >-
   Install VS Code and open the sandbox workspace in a window on the host.
 capabilities:
   - type: com.docker.sandbox/display@1
+    # Optional so a sandbox without a terminal to approve it, or without a
+    # graphical session, still starts; the code launcher then explains why
+    # there is no window.
+    optional: true
+    description: The VS Code window on your desktop
   - type: com.docker.sandbox/network-policy@1
     config:
       install:
