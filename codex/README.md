@@ -6,7 +6,7 @@ definition, guides and overview live in the DHI catalog:
 [`docker-hardened-images/catalog/image/codex`](https://github.com/docker-hardened-images/catalog/tree/main/image/codex).
 
 ```console
-sbx run dhi.io/codex:latest /path/to/workspace
+sbx run docker.io/sbx/codex:latest /path/to/workspace
 ```
 
 It still `provides: ["codex"]`, so the mixins here that `requires: ["codex"]`

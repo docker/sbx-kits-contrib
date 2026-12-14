@@ -347,7 +347,7 @@ if [ "$kind" = "mixin" ]; then
     if [ -z "$host" ] && [ -z "$host_conflict" ]; then
       # The registry kit remains available after local agent source removal.
       # Explicit requirements and conflict handling above still take priority.
-      host="dhi.io/shell:latest"
+      host="docker.io/sbx/shell:latest"
       host_source="the default DHI Shell workload"
     fi
   fi

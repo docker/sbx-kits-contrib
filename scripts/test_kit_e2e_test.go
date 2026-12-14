@@ -14,7 +14,7 @@ func TestE2EMixinWorkload(t *testing.T) {
 	for _, tt := range []struct {
 		name, requires, override, want string
 	}{
-		{"package requirements", `requires: ["deb/curl", "deb/docker-ce"]`, "", "dhi.io/shell:latest"},
+		{"package requirements", `requires: ["deb/curl", "deb/docker-ce"]`, "", "docker.io/sbx/shell:latest"},
 		{"named workload", `requires: ["agent"]`, "", "./agent"},
 		{"explicit override", `requires: ["deb/docker-ce"]`, "dhi.io/custom:latest", "dhi.io/custom:latest"},
 	} {

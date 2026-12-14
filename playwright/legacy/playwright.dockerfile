@@ -26,7 +26,7 @@
 # relocation flag: npm's global prefix and Playwright's browsers path are both
 # absolute, and everything below lands at the absolute path it was built at, so
 # npm's relative bin symlink keeps resolving once the overlay is composed.
-ARG BASE_IMAGE=dhi.io/shell:latest
+ARG BASE_IMAGE=docker.io/sbx/shell:latest
 FROM ${BASE_IMAGE} AS node-runtime
 USER root
 # This runtime is for building and checking the overlay. The composed
