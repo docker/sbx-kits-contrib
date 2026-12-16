@@ -262,7 +262,7 @@ pattern, and [CONTRIBUTING.md](../../../CONTRIBUTING.md#per-kit-readme) for the 
 per-kit README convention.
 
 Give the kit a logo by setting `iconUrl` to an image the vendor hosts. It has
-to be an `https://` URL to a PNG or an SVG under 1 MiB. Docker Hub has refused
+to be an `https://` URL to a PNG or an SVG of at most 1 MiB. Docker Hub has refused
 a PNG over 1000x1000 pixels and an SVG with no size on its root element, so
 give an SVG root a `width` and a `height` in plain pixels, at most 1000. For a
 root with a `viewBox` alone, `scripts/hub-logo.sh` adds both from the viewBox.

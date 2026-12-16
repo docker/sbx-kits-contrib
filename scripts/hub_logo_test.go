@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeHub stands in for hub.docker.com: the login endpoint, the media alias
@@ -343,11 +344,11 @@ func TestHubLogo_RefusesBadInputs(t *testing.T) {
 		"junk":               "neither PNG nor SVG",
 		"empty":              "is empty",
 		"large":              "over the 1024-byte cap",
-		"wide":               "is a 1024x1024 PNG; Docker Hub accepts a logo of at most 1000x1000 pixels",
+		"wide":               "is a 1024x1024 PNG; the width and the height have to be at most 1000 (Docker Hub refuses a PNG over 1000x1000)",
 		"tall":               "is a 10x1001 PNG",
 		"truncated":          "PNG without an IHDR header",
 		"unsized-no-viewbox": "needs both a width and a height",
-		"no-height":          "needs both a width and a height",
+		"no-height":          "has only one of width and height; it needs both a width and a height",
 		"bad-viewbox":        "its viewBox '0 0 64' does not give a size",
 		"zero-viewbox":       "its viewBox '0 0 0 64' does not give a size",
 		"missing":            "could not download iconUrl",
@@ -393,7 +394,7 @@ func TestHubLogo_DryRunRefusesABadLogo(t *testing.T) {
 		t.Fatalf("code=%d outputs=%v stderr=%s", r.code, r.outputs, r.stderr)
 	}
 	if !strings.Contains(r.stderr, "::error title=Hub logo not synced (sbx/vale)::vale: ") ||
-		!strings.Contains(r.stderr, "at most 1000x1000 pixels") {
+		!strings.Contains(r.stderr, "have to be at most 1000 ") {
 		t.Fatalf("no error annotation naming the kit and the rule: %s", r.stderr)
 	}
 	if b, _ := os.ReadFile(summary); !strings.Contains(string(b), "**sbx/vale** logo not synced: ") {
@@ -470,6 +471,11 @@ func TestHubLogo_SVGSizeComesFromTheViewBox(t *testing.T) {
 		"commas": {
 			"<svg\n  viewBox='0,0, 24.5 ,12'\n  xmlns=\"http://www.w3.org/2000/svg\"><path stroke-width=\"2\" d=\"M0 0\"/></svg>",
 			"<svg width=\"24.5\" height=\"12\"\n  viewBox='0,0, 24.5 ,12'\n  xmlns=\"http://www.w3.org/2000/svg\"><path stroke-width=\"2\" d=\"M0 0\"/></svg>",
+		},
+		// A viewBox value wrapped over two lines, with a tab.
+		"wrapped": {
+			"<svg viewBox=\"0 0\r\n\t24 24\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0\"/></svg>",
+			"<svg width=\"24\" height=\"24\" viewBox=\"0 0\r\n\t24 24\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0\"/></svg>",
 		},
 		// Over the cap: both sides scale together, the viewBox stays.
 		"huge": {
@@ -592,7 +598,7 @@ func TestHubLogo_OnlyHTTPSIconURLs(t *testing.T) {
 		"dash":   "-o" + dumped,
 		"file":   "file://" + local,
 		"http":   plain.URL + "/logo.png",
-		"upper":  "HTTPS://example.invalid/logo.png",
+		"ftp":    "ftp://example.invalid/logo.png",
 	}
 	kits := map[string]map[string]string{}
 	for kit, icon := range icons {
@@ -610,6 +616,18 @@ func TestHubLogo_OnlyHTTPSIconURLs(t *testing.T) {
 	}
 	if len(hub.uploads) != 0 {
 		t.Fatalf("nothing should have been uploaded, got %v", hub.uploads)
+	}
+}
+
+// A URL scheme is read in any case: HTTPS:// is https.
+func TestHubLogo_SchemeCaseDoesNotMatter(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.logos["external"] = pngBytes
+	icon := "HTTPS://" + strings.TrimPrefix(hub.srv.URL, "https://") + "/assets/external"
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": "schemaVersion: \"3\"\nkind: mixin\niconUrl: " + icon + "\n"}})
+	r := runHubLogo(t, hub, root, "vale")
+	if r.code != 0 || r.outputs["action"] != "uploaded" || !bytes.Equal(hub.logos["sbx%2Fvale"], pngBytes) {
+		t.Fatalf("code=%d outputs=%v stderr=%s", r.code, r.outputs, r.stderr)
 	}
 }
 
@@ -689,7 +707,7 @@ func TestHubLogo_PixelCapCanBeChanged(t *testing.T) {
 		"png": {"png.yaml": withIcon(hub, "png")["k.yaml"]},
 		"svg": {"svg.yaml": withIcon(hub, "svg")["k.yaml"]},
 	})
-	for kit, rule := range map[string]string{"png": "is a 600x600 PNG; Docker Hub accepts a logo of at most 512x512 pixels", "svg": "is a 600x600 SVG"} {
+	for kit, rule := range map[string]string{"png": "is a 600x600 PNG; the width and the height have to be at most 512 (Docker Hub refuses a PNG over 1000x1000)", "svg": "is a 600x600 SVG"} {
 		if r := runHubLogo(t, hub, root, kit, "DRY_RUN=true"); r.code != 0 || r.outputs["action"] != "dry-run" {
 			t.Errorf("%s under the default cap: code=%d outputs=%v stderr=%q", kit, r.code, r.outputs, r.stderr)
 		}
@@ -755,14 +773,27 @@ func TestHubLogo_RefusesSVGSizesItCannotUse(t *testing.T) {
 		"unit":      svg(`width="2in" height="2in"`),
 		"zero":      svg(`width="0" height="64"`),
 		"tiny-view": svg(`viewBox="0 0 0.00005 0.00002"`),
+		// A value is read up to 256 bytes. What is cut is never taken for a size.
+		"long-view":   svg(`viewBox="0 0 10 10` + strings.Repeat(" ", 300) + `5"`),
+		"long-width":  svg(`width="64` + strings.Repeat("0", 300) + `" height="64"`),
+		"spaced":      svg(`width=" 64 " height="64"`),
+		"lone-width":  svg(`width="64" viewBox="0 0 10 10"`),
+		"long-name":   svg(`widthwidth="64" heightheight="64"`),
+		"other-names": svg(`Width="64" HEIGHT="64" viewbox="0 0 10 10"`),
 	}
 	want := map[string]string{
-		"over-cap":  "is a 5000x5000 SVG; the width and the height have to be over 0 and at most 1000",
-		"percent":   "has width='100%' and height='100%'; each has to be a plain number of pixels",
-		"words":     "has width='' and height='abc'",
-		"unit":      "has width='2in' and height='2in'",
-		"zero":      "is a 0x64 SVG",
-		"tiny-view": "its viewBox '0 0 0.00005 0.00002' does not give a size",
+		"over-cap":    "is a 5000x5000 SVG; the width and the height have to be over 0 and at most 1000",
+		"percent":     "has width='100%' and height='100%'; each has to be a plain number of pixels",
+		"words":       "has width='' and height='abc'",
+		"unit":        "has width='2in' and height='2in'",
+		"zero":        "is a 0x64 SVG",
+		"tiny-view":   "its viewBox '0 0 0.00005 0.00002' does not give a size",
+		"long-view":   "...' does not give a size",
+		"long-width":  "0...' and height='64'; each has to be a plain number of pixels",
+		"spaced":      "has width=' 64 ' and height='64'",
+		"lone-width":  "has only one of width and height",
+		"long-name":   "needs both a width and a height, or a viewBox to take them from",
+		"other-names": "needs both a width and a height, or a viewBox to take them from",
 	}
 	kits := map[string]map[string]string{}
 	for name, b := range assets {
@@ -805,6 +836,24 @@ func TestHubLogo_SVGRootIsTheRealRoot(t *testing.T) {
 		"bom-and-doctype": {
 			"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!DOCTYPE svg>\n" + root10,
 			"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!DOCTYPE svg>\n" + sized10,
+		},
+		// A `]` and a `>` inside a DOCTYPE's quoted literals end nothing, and
+		// neither does a quote inside a comment of its internal subset.
+		"doctype-literals": {
+			"<!DOCTYPE svg SYSTEM \"a>b.dtd\" [ <!-- don't ]> --> <!ENTITY a \"x]y\"> <?pi ]> ?> ]>\n" + root10,
+			"<!DOCTYPE svg SYSTEM \"a>b.dtd\" [ <!-- don't ]> --> <!ENTITY a \"x]y\"> <?pi ]> ?> ]>\n" + sized10,
+		},
+		// Processing instructions and comments, with a root that is not the
+		// first `<svg` in the file.
+		"pi-and-comments": {
+			"<?xml-stylesheet href=\"<svg width='5' height='5'>\"?><!----><!-- - -- <svg width=\"5\" height=\"5\"/> -->\r\n" + root10,
+			"<?xml-stylesheet href=\"<svg width='5' height='5'>\"?><!----><!-- - -- <svg width=\"5\" height=\"5\"/> -->\r\n" + sized10,
+		},
+		// Attributes with no space between them, a self-closing root, and a
+		// size on a second, duplicate attribute that is not read.
+		"tight-attributes": {
+			`<svg viewBox='0 0 10 10'data-x="/>"viewBox="0 0 5 5" />`,
+			`<svg width="10" height="10" viewBox='0 0 10 10'data-x="/>"viewBox="0 0 5 5" />`,
 		},
 		"words-in-a-value": {
 			`<svg aria-label="the width = 1 height = 2 > 1" viewBox="0 0 10 10"/>`,
@@ -873,6 +922,78 @@ func TestHubLogo_ErrorBodyCannotStartAWorkflowCommand(t *testing.T) {
 		if strings.HasPrefix(line, "::") {
 			t.Fatalf("Hub's body started a workflow command: %q", line)
 		}
+	}
+}
+
+// Neither can the logo: a line break inside the root's viewBox is a space by
+// the time the value is read and logged, in a dry run and in a real one.
+func TestHubLogo_LogoCannotStartAWorkflowCommand(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.logos["cmd"] = []byte("<svg viewBox=\"0 0 10 10\n::warning title=pwn::injected-from-viewBox\"/>")
+	hub.logos["cmd-cr"] = []byte("<svg width=\"10\" height=\"10\r::warning::injected-from-height\"/>")
+	root := repoFixture(t, map[string]map[string]string{
+		"cmd":    {"cmd.yaml": withIcon(hub, "cmd")["k.yaml"]},
+		"cmd-cr": {"cmd-cr.yaml": withIcon(hub, "cmd-cr")["k.yaml"]},
+	})
+	for _, kit := range []string{"cmd", "cmd-cr"} {
+		for _, env := range [][]string{{"DRY_RUN=true"}, {"ON_REFUSAL=warn"}, {}} {
+			r := runHubLogo(t, hub, root, kit, append(env, "GITHUB_ACTIONS=true")...)
+			if r.outputs["action"] != "refused" || !strings.Contains(r.stderr, "injected-from-") {
+				t.Errorf("%s %v: code=%d outputs=%v stderr=%q, want a refusal that quotes the value", kit, env, r.code, r.outputs, r.stderr)
+			}
+			for _, line := range strings.Split(strings.ReplaceAll(r.stderr, "\r", "\n"), "\n") {
+				if strings.HasPrefix(line, "::") && !strings.HasPrefix(line, "::error title=Hub logo not synced") &&
+					!strings.HasPrefix(line, "::warning title=Hub logo not synced") {
+					t.Errorf("%s %v: the logo started a workflow command: %q", kit, env, line)
+				}
+			}
+		}
+	}
+	if len(hub.uploads) != 0 {
+		t.Fatalf("nothing should have been uploaded, got %v", hub.uploads)
+	}
+}
+
+// The root is found in time linear in the file's size. The logo is at a
+// third-party URL: a prolog of white space, of comments, or a root tag with
+// tens of thousands of attributes, each under the 1 MiB cap, used to hold the
+// step for minutes, past the job's timeout.
+func TestHubLogo_OddSVGsAreReadInLinearTime(t *testing.T) {
+	hub := newFakeHub(t)
+	const sized = `<svg width="64" height="64"/>`
+	assets := map[string]string{
+		"spaces-before":   "<!--<svg-->" + strings.Repeat(" ", 1000000) + sized,
+		"spaces-inside":   "<svg" + strings.Repeat(" ", 1000000) + `width="64" height="64"/>`,
+		"comments":        strings.Repeat("<!-- <svg -->\n", 70000) + sized,
+		"attributes":      "<svg " + strings.Repeat(`data-a="b" `, 90000) + `width="64" height="64"/>`,
+		"long-value":      `<svg data-a="` + strings.Repeat("a", 1000000) + `" width="64" height="64"/>`,
+		"long-name":       "<svg " + strings.Repeat("a", 1000000) + `="b" width="64" height="64"/>`,
+		"doctype-subset":  "<!--<svg--><!DOCTYPE svg [" + strings.Repeat("<!ENTITY a \"b\">", 60000) + "]>" + sized,
+		"one-long-line":   sized[:len(sized)-2] + ">" + strings.Repeat(`<path d="M0 0"/>`, 60000) + "</svg>",
+		"unclosed-prolog": "<!--<svg" + strings.Repeat(" ", 1000000),
+	}
+	kits := map[string]map[string]string{}
+	for name, body := range assets {
+		hub.logos[name] = []byte(body)
+		kits[name] = map[string]string{name + ".yaml": withIcon(hub, name)["k.yaml"]}
+	}
+	root := repoFixture(t, kits)
+	for name := range assets {
+		began := time.Now()
+		r := runHubLogo(t, hub, root, name, "DRY_RUN=true")
+		took := time.Since(began)
+		if name == "unclosed-prolog" {
+			if r.code != 3 || !strings.Contains(r.outputs["detail"], "without a readable root <svg> element") {
+				t.Errorf("%s: code=%d outputs=%v", name, r.code, r.outputs)
+			}
+		} else if r.code != 0 || r.outputs["action"] != "dry-run" || !strings.Contains(r.stderr, "width=64 height=64") {
+			t.Errorf("%s: code=%d outputs=%v stderr=%q", name, r.code, r.outputs, r.stderr)
+		}
+		// Seconds at most on a slow runner; the quadratic scan took minutes.
+		if took > 30*time.Second {
+			t.Errorf("%s: took %s", name, took)
+		}
+		t.Logf("%s: %s", name, took.Round(time.Millisecond))
 	}
 }
 

@@ -28,14 +28,15 @@
 # repository. These are all the refusals. The local ones, checked before
 # logging in, so a dry run reports them:
 #
-#   - the `iconUrl` is not an https:// URL
+#   - the `iconUrl` is not an https:// URL (the scheme in any case)
 #   - the `iconUrl` answers 404 or 410
 #   - the file is empty, or over MAX_LOGO_BYTES
 #   - the file is neither PNG nor SVG by content
 #   - a PNG without an IHDR header, or wider or taller than MAX_LOGO_PIXELS
 #   - an SVG with NUL bytes (UTF-16, or not text)
 #   - an SVG whose root element cannot be read: the first element after the
-#     prolog is not `<svg`, or its tag is cut short or malformed
+#     prolog is not `<svg`, or its tag is cut short, or an attribute of it is
+#     not name="value"
 #   - an SVG root with `width` and `height` that are not plain pixel numbers
 #     ("64" or "64px"), or are 0, or are over MAX_LOGO_PIXELS
 #   - an SVG root with only one of `width` and `height`, or with neither and
@@ -102,10 +103,12 @@ exec 3>&1 1>&2
 # One line per key: a value is flattened, so text that came from a descriptor
 # or from Hub cannot start a second key in $GITHUB_OUTPUT.
 emit() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ')" >&3; }
-log() { printf '%s\n' "$*" >&2; }
-# die <message> [exit code]. Flattened like emit: the message can carry text
-# from Hub, and a line of it starting with `::` would be a workflow command.
-die() { log "error: $(printf '%s' "$1" | tr '\r\n' '  ')"; exit "${2:-1}"; }
+# One line per call, flattened like emit: a message can carry text from Hub,
+# from a descriptor or from the logo, and under GitHub Actions a line of it
+# starting with `::` would be a workflow command.
+log() { printf '%s\n' "$(printf '%s' "$*" | tr '\r\n' '  ')" >&2; }
+# die <message> [exit code].
+die() { log "error: $1"; exit "${2:-1}"; }
 
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
@@ -166,10 +169,11 @@ if [ "$icon" = "$alias_url" ] || [ "$icon" = "${alias_url}?type=logo" ] \
 fi
 source_kind="iconUrl"; source_detail="$icon"
 # The value comes from a descriptor, and the real run has Hub credentials in
-# its environment. Only https is fetched, redirects included, and --url keeps
-# a value starting with `-` from being read as a curl option.
+# its environment. Only https is fetched (a scheme is read in any case),
+# redirects included, and --url keeps a value starting with `-` from being
+# read as a curl option.
 case "$icon" in
-  https://*) ;;
+  [Hh][Tt][Tt][Pp][Ss]://*) ;;
   *) refuse "iconUrl '$icon' is not an https:// URL" ;;
 esac
 # A URL that is gone is the logo's fault and will not fix itself; anything else
@@ -201,8 +205,9 @@ else
   refuse "$source_detail is neither PNG nor SVG by content"
 fi
 
-# Hub's own limits, checked here so that a dry run (a pull request) reports
-# them and a real run stops before logging in.
+# The two rules Hub has refused logos over, and this script's own rules for an
+# SVG, checked here so that a dry run (a pull request) reports them and a real
+# run stops before logging in.
 if [ "$mime" = image/png ]; then
   # A PNG opens with its IHDR chunk: 4 bytes of length, "IHDR", then the width
   # and the height as big-endian 32-bit integers.
@@ -211,72 +216,148 @@ if [ "$mime" = image/png ]; then
     || refuse "$source_detail is a PNG without an IHDR header"
   width=$((16#${ihdr:32:8})); height=$((16#${ihdr:40:8}))
   { [ "$width" -le "$MAX_LOGO_PIXELS" ] && [ "$height" -le "$MAX_LOGO_PIXELS" ]; } \
-    || refuse "$source_detail is a ${width}x${height} PNG; Docker Hub accepts a logo of at most ${MAX_LOGO_PIXELS}x${MAX_LOGO_PIXELS} pixels"
+    || refuse "$source_detail is a ${width}x${height} PNG; the width and the height have to be at most ${MAX_LOGO_PIXELS} (Docker Hub refuses a PNG over 1000x1000)"
   dimensions="${width}x${height}"
 else
   # Text only. NUL bytes mean UTF-16 or a file that is not text, and stripping
   # them would upload something that is neither.
   [ "$(tr -d '\0' <"$logo" | wc -c | tr -d ' ')" -eq "$size" ] \
     || refuse "$source_detail is an SVG with NUL bytes (UTF-16, or not text); a UTF-8 file is needed"
-  # The trailing x keeps the file's final newlines through $(...).
-  svg_text=$(cat "$logo"; printf x); svg_text=${svg_text%x}
-
   # The root element is the first thing after the prolog, so the prolog is
   # skipped piece by piece: a byte order mark, white space, the XML declaration
-  # and other processing instructions, comments, a DOCTYPE. An `<svg` inside
-  # one of those is not the root, and neither is a nested <svg>.
-  svg_rest=$svg_text
-  [[ "$svg_rest" == $'\xef\xbb\xbf'* ]] && svg_rest=${svg_rest:3}
-  while :; do
-    svg_rest=${svg_rest#"${svg_rest%%[![:space:]]*}"}
-    case "$svg_rest" in
-      '<!--'*'-->'*) svg_rest=${svg_rest#*-->} ;;
-      '<?'*'?>'*)    svg_rest=${svg_rest#*\?>} ;;
-      '<!DOCTYPE'*'>'*)
-        svg_doctype=${svg_rest%%>*}
-        if [[ "$svg_doctype" == *'['* ]]; then
-          # An internal subset holds declarations with their own `>`: the
-          # DOCTYPE ends at its `]>`.
-          [[ "$svg_rest" == *']'* ]] || break
-          svg_rest=${svg_rest#*]}
-          svg_rest=${svg_rest#"${svg_rest%%[![:space:]]*}"}
-          [[ "$svg_rest" == '>'* ]] || break
-          svg_rest=${svg_rest#>}
-        else
-          svg_rest=${svg_rest#*>}
-        fi
-        ;;
-      *) break ;;
-    esac
-  done
-  # `<svg` and then white space, `/` or `>`: `<svg:svg` and `<svgfoo` are other
-  # names, and XML is case-sensitive, so `<SVG` is too.
+  # and other processing instructions, comments, a DOCTYPE (with its quoted
+  # literals and its internal subset). An `<svg` inside one of those is not the
+  # root, and neither is a nested <svg>. The root is `<svg` and then white
+  # space, `/` or `>`: `<svg:svg` and `<svgfoo` are other names, and XML is
+  # case-sensitive, so `<SVG` is too.
+  #
+  # Then the root tag's attributes, one at a time, up to its closing `>`.
+  # Reading them as name="value" pairs is what keeps a word inside another
+  # attribute's value (aria-label="the width = 1") from passing for an
+  # attribute.
+  #
+  # One pass over the bytes, in awk: the time is linear in the file's size
+  # whatever the file holds. The file is at a third-party URL, and the same
+  # scan written with bash expansions took minutes on a prolog of white space.
+  # od feeds awk the bytes as hex, so no awk has to hold a long line. Only the
+  # three values this script reads are kept, each cut at 256 bytes and ended
+  # with `...`, which no number matches. A line break or a tab in a value is
+  # written as a space: a viewBox can be wrapped over lines, and a value ends
+  # up in a log line.
+  #
+  # Prints four lines: the offset of the root's `<`, then width, height and
+  # viewBox, each as 1 or 0 (present or not) followed by the value.
   svg_unreadable="$source_detail is an SVG without a readable root <svg> element"
-  case "$svg_rest" in
-    '<svg'[[:space:]/\>]*) ;;
-    *) refuse "$svg_unreadable" ;;
-  esac
-  svg_before=${svg_text:0:$((${#svg_text} - ${#svg_rest}))}
-
-  # The root tag's attributes, one at a time, up to its closing `>`. Reading
-  # them as name="value" pairs is what keeps a word inside another attribute's
-  # value (aria-label="the width = 1") from passing for an attribute.
-  svg_attrs=${svg_rest:4}
-  svg_attr='^([^[:space:]=/>"'\''<]+)[[:space:]]*=[[:space:]]*("([^"]*)"|'\''([^'\'']*)'\'')'
+  svg_root=$(od -An -v -tx1 "$logo" | awk '
+    function is_space(c) { return c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\v" || c == "\f" }
+    function keep(c) {
+      if (length(value) < 256) value = value (is_space(c) ? " " : c)
+      else long = 1
+    }
+    # One byte. Returns 1 when the byte has to be read again in the new state.
+    function step(c) {
+      if (state == "bom") {
+        if (hex != (bom == 1 ? "bb" : "bf")) { state = "fail"; return 0 }
+        if (++bom == 3) state = "prolog"
+      } else if (state == "prolog") {
+        if (is_space(c)) return 0
+        if (pos == 0 && hex == "ef") { state = "bom"; bom = 1; return 0 }
+        if (c != "<") { state = "fail"; return 0 }
+        open = c; start = pos; state = "open"
+      } else if (state == "open") {
+        open = open c
+        if (open == "<?") { state = "pi"; last = ""; back = "prolog" }
+        else if (open == "<!--") { state = "comment"; last = ""; back = "prolog" }
+        else if (open == "<!DOCTYPE") state = "doctype"
+        else if (open == "<svg") state = "root"
+        else if (index("<!--", open) != 1 && index("<!DOCTYPE", open) != 1 && index("<svg", open) != 1) state = "fail"
+      } else if (state == "comment") {
+        if (c == ">" && last == "--") state = back
+        else last = substr(last c, length(last c) - 1)
+      } else if (state == "pi") {
+        if (c == ">" && last == "?") state = back
+        else last = c
+      } else if (state == "doctype") {
+        if (c == "\"" || c == "\047") { quote = c; state = "literal"; back = "doctype" }
+        else if (c == "[") state = "subset"
+        else if (c == ">") state = "prolog"
+      } else if (state == "subset") {
+        if (c == "\"" || c == "\047") { quote = c; state = "literal"; back = "subset" }
+        else if (c == "]") state = "doctype"
+        else if (c == "<") { open = c; state = "subset-open" }
+      } else if (state == "subset-open") {
+        open = open c
+        if (open == "<?") { state = "pi"; last = ""; back = "subset" }
+        else if (open == "<!--") { state = "comment"; last = ""; back = "subset" }
+        else if (index("<!--", open) != 1) { state = "subset"; return 1 }
+      } else if (state == "literal") {
+        if (c == quote) state = back
+      } else if (state == "root") {
+        if (!is_space(c) && c != "/" && c != ">") { state = "fail"; return 0 }
+        state = "attrs"; return 1
+      } else if (state == "attrs") {
+        if (is_space(c)) return 0
+        if (c == ">") state = "done"
+        else if (c == "/") state = "slash"
+        else if (c == "=" || c == "\"" || c == "\047" || c == "<") state = "fail"
+        else { name = c; state = "name" }
+      } else if (state == "slash") {
+        state = (c == ">") ? "done" : "fail"
+      } else if (state == "name") {
+        if (is_space(c)) state = "equals"
+        else if (c == "=") state = "value"
+        else if (c == "/" || c == ">" || c == "\"" || c == "\047" || c == "<") state = "fail"
+        else if (length(name) < 8) name = name c
+        else name = "another-attribute"
+      } else if (state == "equals") {
+        if (c == "=") state = "value"
+        else if (!is_space(c)) state = "fail"
+      } else if (state == "value") {
+        if (c == "\"" || c == "\047") {
+          quote = c; value = ""; long = 0; state = "quoted"
+          wanted = (name == "width" || name == "height" || name == "viewBox") && !(name in has)
+        } else if (!is_space(c)) state = "fail"
+      } else if (state == "quoted") {
+        if (c != quote) { if (wanted) keep(c); return 0 }
+        if (wanted) { has[name] = 1; attr[name] = value (long ? "..." : "") }
+        state = "attrs"
+      }
+      return 0
+    }
+    BEGIN {
+      for (i = 1; i < 128; i++) byte[sprintf("%02x", i)] = sprintf("%c", i)
+      state = "prolog"; pos = 0
+    }
+    state == "done" || state == "fail" { next }
+    {
+      for (f = 1; f <= NF; f++) {
+        hex = $f
+        # A byte over 127 is no character this scan looks for.
+        c = (hex in byte) ? byte[hex] : "?"
+        while (step(c)) { }
+        pos++
+        if (state == "done" || state == "fail") next
+      }
+    }
+    END {
+      if (state != "done") exit 1
+      printf "%d\n", start
+      printf "%d%s\n", ("width" in has), attr["width"]
+      printf "%d%s\n", ("height" in has), attr["height"]
+      printf "%d%s\n", ("viewBox" in has), attr["viewBox"]
+    }
+  ') || refuse "$svg_unreadable"
+  {
+    IFS= read -r svg_root_offset
+    IFS= read -r svg_width
+    IFS= read -r svg_height
+    IFS= read -r viewbox
+  } <<<"$svg_root"
   has_width=false; has_height=false; has_viewbox=false
-  svg_width=""; svg_height=""; viewbox=""
-  while :; do
-    svg_attrs=${svg_attrs#"${svg_attrs%%[![:space:]]*}"}
-    case "$svg_attrs" in '>'*|'/>'*) break ;; esac
-    [[ "$svg_attrs" =~ $svg_attr ]] || refuse "$svg_unreadable"
-    svg_value="${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
-    case "${BASH_REMATCH[1]}" in
-      width)   $has_width   || { has_width=true;   svg_width=$svg_value; } ;;
-      height)  $has_height  || { has_height=true;  svg_height=$svg_value; } ;;
-      viewBox) $has_viewbox || { has_viewbox=true; viewbox=$svg_value; } ;;
-    esac
-    svg_attrs=${svg_attrs:${#BASH_REMATCH[0]}}
-  done
+  [ "${svg_width:0:1}" = 1 ] && has_width=true
+  [ "${svg_height:0:1}" = 1 ] && has_height=true
+  [ "${viewbox:0:1}" = 1 ] && has_viewbox=true
+  svg_width=${svg_width:1}; svg_height=${svg_height:1}; viewbox=${viewbox:1}
 
   number='^[0-9]+(\.[0-9]+)?$'
   if $has_width && $has_height; then
@@ -310,13 +391,22 @@ else
       svg_size=""
     fi
     [ -n "$svg_size" ] \
-      || refuse "$source_detail is an SVG whose root element has no width and height, and its viewBox '${viewbox}' does not give a size; Docker Hub rejects it as an invalid svg height"
+      || refuse "$source_detail is an SVG whose root element has no width and height, and its viewBox '${viewbox}' does not give a size; Docker Hub has refused a root without a size as an invalid svg height"
     width=${svg_size% *}; height=${svg_size#* }
-    printf '%s<svg width="%s" height="%s"%s' "$svg_before" "$width" "$height" "${svg_rest:4}" >"$logo"
+    # The file is rewritten around the root's `<svg`, 4 bytes at the offset.
+    {
+      head -c "$svg_root_offset" "$logo"
+      printf '<svg width="%s" height="%s"' "$width" "$height"
+      tail -c "+$((svg_root_offset + 5))" "$logo"
+    } >"$workdir/logo.sized"
+    mv "$workdir/logo.sized" "$logo"
     size=$(wc -c <"$logo" | tr -d ' ')
     dimensions="width=${width} height=${height} added from viewBox '${viewbox}'"
+  elif ! $has_width && ! $has_height; then
+    refuse "$source_detail is an SVG whose root element needs both a width and a height, or a viewBox to take them from; Docker Hub has refused a root without a size as an invalid svg height"
   else
-    refuse "$source_detail is an SVG whose root element needs both a width and a height, or neither and a viewBox to take them from; Docker Hub rejects it as an invalid svg height"
+    # The script's rule. Hub has not been seen to judge a root with only one.
+    refuse "$source_detail is an SVG whose root element has only one of width and height; it needs both a width and a height, or neither and a viewBox to take them from"
   fi
 fi
 log "$kit: logo from $source_kind ($source_detail): $mime, ${size} bytes, ${dimensions}"

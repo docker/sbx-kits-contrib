@@ -266,7 +266,7 @@ A logo that cannot be used is **refused**, which is a different outcome from an
 error. These are all the refusals. The first group is the script's local
 checks. They run before logging in, so a dry run reports them:
 
-- the `iconUrl` is not an `https://` URL. Nothing else is downloaded, and a
+- the `iconUrl` is not an `https://` URL (the scheme in any case). Nothing else is downloaded, and a
   redirect that leaves https is not followed (that one is an error, exit 1);
 - the `iconUrl` answers 404 or 410;
 - the file is empty, or over `MAX_LOGO_BYTES` (1 MiB);
@@ -277,12 +277,15 @@ checks. They run before logging in, so a dry run reports them:
 - it is an SVG with NUL bytes (UTF-16, or not text);
 - it is an SVG whose root element cannot be read. The root is the first element
   after the prolog (XML declaration, comments, DOCTYPE). It has to be `<svg`,
-  not `<svg:svg` or `<SVG`, and its tag has to be complete;
+  not `<svg:svg` or `<SVG`, and its tag has to be complete, with every
+  attribute as `name="value"`;
 - it is an SVG root with a `width` and a `height` that are not plain pixel
-  numbers (`64` or `64px`), or are 0, or are over `MAX_LOGO_PIXELS`;
-- it is an SVG root with only one of `width` and `height`, or with neither and
-  no `viewBox` that gives a width and a height over 0 (Docker Hub answers
-  `invalid svg height` for a root without a size).
+  numbers (`64` or `64px`), or are 0, or are over `MAX_LOGO_PIXELS`. `100%`,
+  `1em` and `24pt` are refused, with or without a `viewBox`;
+- it is an SVG root with only one of `width` and `height`;
+- it is an SVG root with neither, and no `viewBox` that gives a width and a
+  height over 0 (Docker Hub answers `invalid svg height` for a root without a
+  size).
 
 The last refusal is Docker Hub's, and only a real run can meet it:
 
@@ -304,7 +307,7 @@ PNG is never resized.
 pull-request leg of `hub-overview.yml` uses it, so a logo that breaks a local
 check fails the pull request that adds it. That leg runs for the kits the pull
 request builds, after their dry-run build succeeds. A pull request that changes
-only this script builds no kit, and `hub_logo_test.go` is what covers it. `warn`
+this script or `hub-overview.yml` runs it for every kit. `warn`
 is exit 0 with `action=refused`: the default-branch leg uses it, so a refused
 logo does not fail an overview job whose README sync has already succeeded. Under GitHub Actions a refusal also prints an
 `::error::` or `::warning::` annotation and adds a line to the job summary, both

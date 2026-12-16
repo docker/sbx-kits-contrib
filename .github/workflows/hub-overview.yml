@@ -41,6 +41,15 @@ on:
       - "scripts/hub-logo.sh"
       - "scripts/hub-repo-ready.sh"
       - "scripts/kit-meta.sh"
+  # A pull request that changes the logo script or this workflow builds no kit,
+  # so build-and-publish-kits.yml does not call this workflow for it. This
+  # trigger does: every kit's logo goes through the changed check, as a dry
+  # run. No Hub credential is read on this path (see DRY_RUN below).
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/hub-overview.yml"
+      - "scripts/hub-logo.sh"
   workflow_dispatch:
     inputs:
       force-logos:
@@ -272,13 +281,13 @@ jobs:
       # being published: the pull request that adds a kit is the one that adds
       # its logo.
       #
-      # When it runs. This workflow has no pull_request trigger of its own: on
-      # a pull request it is called by publish-one-kit.yml, once for each kit
-      # build-and-publish-kits.yml builds, after that kit's dry-run build
-      # succeeds. A change to a kit's descriptor builds the kit, so a new or
-      # changed iconUrl is checked. A pull request that changes only
-      # scripts/hub-logo.sh or this file builds no kit, so this step runs for
-      # no kit: scripts/hub_logo_test.go is what covers the script then.
+      # When it runs. On a pull request this workflow is called by
+      # publish-one-kit.yml, once for each kit build-and-publish-kits.yml
+      # builds, after that kit's dry-run build succeeds. A change to a kit's
+      # descriptor builds the kit, so a new or changed iconUrl is checked. A
+      # pull request that changes scripts/hub-logo.sh or this file builds no
+      # kit for that change: the pull_request trigger at the top runs this
+      # step for every kit then.
       #
       # What it cannot show. Hub is not asked: it judges the image at the
       # upload, on the default branch only, and can still refuse a logo that
