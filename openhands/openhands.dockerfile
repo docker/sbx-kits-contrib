@@ -55,10 +55,13 @@ ADD --chmod=644 https://pypi.org/pypi/openhands/${OPENHANDS_VERSION}/json /tmp/o
 # /tmp/openhands-release.json is left in place: it lands root-owned
 # regardless of USER, this RUN runs as agent, and it's already in the
 # ADD's own layer -- an agent `rm` would fail on it anyway.
+# openhands-sdk imports authlib without declaring it, and fastmcp stopped
+# pulling it in (OpenHands/software-agent-sdk#7139). Newer SDKs declare it,
+# but the pinned CLI predates them, so the install adds it.
 RUN set -eu; \
     version="$(grep -oP '"version":\s*"\K[^"]+' /tmp/openhands-release.json)"; \
     [ -n "$version" ]; \
-    uv tool install --python 3.12 "openhands==${version}"; \
+    uv tool install --python 3.12 "openhands==${version}" --with "authlib>=1.9.5"; \
     "$HOME/.local/bin/openhands" --version
 
 # The kit's files/home/ tree. v2's artifact loader copied it into /home/agent/

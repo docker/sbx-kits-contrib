@@ -53,9 +53,12 @@ EOF
 
 # The headless OpenHands runner was installed by v2 as uid 1000.
 USER agent
+# openhands-sdk imports authlib without declaring it, and fastmcp stopped
+# pulling it in (OpenHands/software-agent-sdk#7139). Newer SDKs declare it,
+# but the pinned CLI predates them, so the install adds it.
 RUN set -eux; \
     [ -n "$OPENHANDS_VERSION" ]; \
-    uv tool install --python 3.12 "openhands==${OPENHANDS_VERSION}"; \
+    uv tool install --python 3.12 "openhands==${OPENHANDS_VERSION}" --with "authlib>=1.9.5"; \
     "$HOME/.local/bin/openhands" --version
 
 # v2's launcher, promoted from a create-time hook into the image.

@@ -18,7 +18,7 @@
 # third hook is here and the apt half stays a hook in lighthouse.yaml, run from
 # the playwright-core this stage stages for it. ../playwright and
 # ../openclaw-mixin split the same work the same way for the same reason.
-ARG BASE_IMAGE=dhi.io/shell:latest
+ARG BASE_IMAGE=docker.io/sbx/shell:latest
 FROM ${BASE_IMAGE} AS node-runtime
 USER root
 # This runtime is for building and checking the overlay. The composed

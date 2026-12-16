@@ -31,7 +31,7 @@ sbx run claude --kit ./lighthouse/ .
 
 Prerequisites:
 
-- A DHI Debian workload such as `dhi.io/shell:latest`. The install hook
+- A DHI Debian workload such as `docker.io/sbx/shell:latest`. The install hook
   installs DHI's `nodejs-24` package when Node is absent, then installs
   Chromium's system libraries. npm is needed only while building the kit.
 

@@ -46,10 +46,13 @@ WORKDIR /home/agent
 # rather than a range, so what uv resolves is the release the descriptor
 # promised. `openhands --version` is the build-time gate -- a broken release
 # fails the build instead of shipping a non-starting agent.
+# openhands-sdk imports authlib without declaring it, and fastmcp stopped
+# pulling it in (OpenHands/software-agent-sdk#7139). Newer SDKs declare it,
+# but the pinned CLI predates them, so the install adds it.
 RUN set -eu; \
     version="$(grep -oP '"version":\s*"\K[^"]+' /tmp/openhands-release.json)"; \
     [ -n "$version" ]; \
-    uv tool install --python 3.12 "openhands==${version}"; \
+    uv tool install --python 3.12 "openhands==${version}" --with "authlib>=1.9.5"; \
     "$HOME/.local/bin/openhands" --version
 
 # The specific resulting paths: the tool venv and the managed interpreter

@@ -35,7 +35,7 @@ sbx run "docker.io/sbx/shell:latest" \
 From a local clone:
 
 ```console
-sbx run dhi.io/shell:latest \
+sbx run docker.io/sbx/shell:latest \
   --kit ./dapr-agents-mixin/ \
   --kit-arg dapr-agents-mixin.mode=custom \
   --kit-arg dapr-agents-mixin.entrypoint=agent.py \
@@ -70,7 +70,7 @@ provider values and all other arguments match the workload README.
 
 The overlay requires the DHI Python 3.14 package, uv, Docker Engine, and
 the Docker Compose plugin. The `requires` entries use the package names
-from the DHI workload. CI composes the mixin onto `dhi.io/shell:latest`.
+from the DHI workload. CI composes the mixin onto `docker.io/sbx/shell:latest`.
 
 ## What stays with the base workload
 
