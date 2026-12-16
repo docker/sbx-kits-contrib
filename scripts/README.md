@@ -299,6 +299,19 @@ proven": a build can accept the setting and still start the classic backend,
 and results from it must not be reported as Runtime results. `e2e.yml` runs it
 for `backend: runtime`, after the Docker Hub sign-in.
 
+## `hub-pull-login.sh`: sign in to Docker Hub for pulls
+
+```bash
+HUB_USERNAME=... HUB_TOKEN=... scripts/hub-pull-login.sh
+```
+
+Signs the Docker CLI in with the project's read-only Hub account, so the pulls
+of a CI job (the buildx builder image, base images) do not depend on the
+sign-in a hosted runner comes with. CI runs it before `setup-buildx-action` in
+the conformance, e2e and publish jobs. With no username or token, as on a pull
+request from a fork, it does nothing. A failed login is retried, because Hub
+answers 429 when many jobs sign in at once.
+
 ## `hub-repo-ready.sh` — does a Hub repository hold anything?
 
 ```bash

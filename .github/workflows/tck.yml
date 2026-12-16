@@ -311,6 +311,7 @@ jobs:
     needs: [detect-changes]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-1 }}
 
@@ -318,6 +319,7 @@ jobs:
     needs: [detect-changes, conformance-1]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-2 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-2 }}
 
@@ -325,6 +327,7 @@ jobs:
     needs: [detect-changes, conformance-2]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-3 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-3 }}
 
@@ -332,6 +335,7 @@ jobs:
     needs: [detect-changes, conformance-3]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-4 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-4 }}
 
@@ -339,6 +343,7 @@ jobs:
     needs: [detect-changes, conformance-4]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-5 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-5 }}
 
@@ -346,6 +351,7 @@ jobs:
     needs: [detect-changes, conformance-5]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-6 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-6 }}
 
@@ -353,6 +359,7 @@ jobs:
     needs: [detect-changes, conformance-6]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-7 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-7 }}
 
@@ -360,6 +367,7 @@ jobs:
     needs: [detect-changes, conformance-7]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-8 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-8 }}
 
@@ -367,6 +375,7 @@ jobs:
     needs: [detect-changes, conformance-8]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-9 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-9 }}
 
@@ -374,6 +383,7 @@ jobs:
     needs: [detect-changes, conformance-9]
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-10 != '[]' }}
     uses: ./.github/workflows/conformance.yml
+    secrets: inherit
     with:
       kits: ${{ needs.detect-changes.outputs.wave-10 }}
 

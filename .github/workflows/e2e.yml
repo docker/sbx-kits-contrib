@@ -186,6 +186,15 @@ jobs:
               }
             }
 
+      # Pulls below (the buildx builder image, base images) use the project's
+      # read-only Hub account, not the sign-in the runner comes with. A fork
+      # has no secrets; the script then does nothing.
+      - name: Sign in to Docker Hub for pulls
+        env:
+          HUB_USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_READ_PAT }}
+        run: ./scripts/hub-pull-login.sh
+
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v3.11.1
 
       - name: Enable KVM access
