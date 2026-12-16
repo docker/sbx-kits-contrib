@@ -275,17 +275,19 @@ checks. They run before logging in, so a dry run reports them:
 - it is a PNG wider or taller than `MAX_LOGO_PIXELS` (1000; Docker Hub answers
   `maximum logo size is 1000x1000`);
 - it is an SVG with NUL bytes (UTF-16, or not text);
-- it is an SVG whose root element cannot be read. The root is the first element
-  after the prolog (XML declaration, comments, DOCTYPE). It has to be `<svg`,
-  not `<svg:svg` or `<SVG`, and its tag has to be complete, with every
-  attribute as `name="value"`;
-- it is an SVG root with a `width` and a `height` that are not plain pixel
-  numbers (`64` or `64px`), or are 0, or are over `MAX_LOGO_PIXELS`. `100%`,
-  `1em` and `24pt` are refused, with or without a `viewBox`;
-- it is an SVG root with only one of `width` and `height`;
-- it is an SVG root with neither, and no `viewBox` that gives a width and a
-  height over 0 (Docker Hub answers `invalid svg height` for a root without a
-  size).
+- it is an SVG with an entity or attribute-list declaration (the bytes
+  `<!ENTITY` or `<!ATTLIST`);
+- it is an SVG that the XML parser cannot read as UTF-8 up to its root
+  element: malformed, or cut short before the root's tag ends. Only the root
+  element is read. What follows its tag is not checked;
+- it is an SVG whose root element is not `svg`. The root may have no
+  namespace or be in the SVG namespace, under any prefix (`<svg:svg>` is
+  fine). `<SVG>` and an `<svg>` inside `<html>` are refused;
+- it is an SVG root without both a `width` and a `height` as plain pixel
+  numbers (`64`, `64px`, `25.5`), over 0 and at most `MAX_LOGO_PIXELS`. `100%`,
+  `1em` and `24pt` are refused. A `viewBox` is not a size: a root with a
+  `viewBox` and no `width` and `height` is refused (Docker Hub answers
+  `invalid svg height` for a root without a size).
 
 The last refusal is Docker Hub's, and only a real run can meet it:
 
@@ -296,12 +298,12 @@ pixel limit and the SVG root without a size. The others are this script's own
 rules. A logo that passes a dry run has passed the local checks. Docker Hub has
 not seen it, and can still refuse it at the upload.
 
-One case is repaired instead of refused: an SVG root with a `viewBox` and
-neither `width` nor `height` gets both from the viewBox (scaled down together
-when one is over `MAX_LOGO_PIXELS`), and that is what is uploaded. The drawing
-is unchanged. Docker Hub has not been seen to accept an SVG repaired this way
-yet, so an image with an explicit `width` and `height` is the safer choice. A
-PNG is never resized.
+The file is uploaded as it was downloaded, or not at all. The script never
+resizes or rewrites a logo.
+
+The script needs `curl` and `jq`. For an SVG it also needs `python3`, standard
+library only, which reads the root element. Without `python3` an SVG logo is an
+error (exit 1), not a refusal.
 
 `ON_REFUSAL` decides what a refusal does. `fail`, the default, is exit 3: the
 pull-request leg of `hub-overview.yml` uses it, so a logo that breaks a local
@@ -316,7 +318,7 @@ naming the kit and the rule.
 Prints `source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`,
 `refused`) and `detail=` for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub
 error (a failed login, a 401, 403 or 5xx at the upload, a download that fails
-for any reason other than 404 or 410) under either policy, 2 a usage or kit
+for any reason other than 404 or 410, no `python3` for an SVG) under either policy, 2 a usage or kit
 error, 3 a refused logo.
 `HUB_API` points it at a stand-in server; `hub_logo_test.go` runs it against one,
 over TLS, because an `iconUrl` has to be https.

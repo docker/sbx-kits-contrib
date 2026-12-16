@@ -353,7 +353,7 @@ page.
 The same job mirrors the descriptor's `iconUrl` to the repository logo, comparing
 against what Hub already serves and uploading only on change; `workflow_dispatch`
 with `force-logos` re-uploads everything. A logo that breaks one of the script's
-rules (a PNG over 1000x1000, an SVG without a usable size, a URL that is gone;
+rules (a PNG over 1000x1000, an SVG root without a `width` and a `height`, a URL that is gone;
 `scripts/README.md` has the full list) fails the pull request that adds it. The
 pull-request check runs for the kits the pull request builds (for every kit
 when the pull request changes `scripts/hub-logo.sh` or the workflow), and it

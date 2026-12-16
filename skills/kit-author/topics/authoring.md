@@ -264,9 +264,9 @@ per-kit README convention.
 Give the kit a logo by setting `iconUrl` to an image the vendor hosts. It has
 to be an `https://` URL to a PNG or an SVG of at most 1 MiB. Docker Hub has refused
 a PNG over 1000x1000 pixels and an SVG with no size on its root element, so
-give an SVG root a `width` and a `height` in plain pixels, at most 1000. For a
-root with a `viewBox` alone, `scripts/hub-logo.sh` adds both from the viewBox.
-Hub has not been seen to accept that result yet, so prefer the explicit size.
+give an SVG root a `width` and a `height` in plain pixels, at most 1000. A
+`viewBox` alone is not a size: `scripts/hub-logo.sh` refuses it and never
+changes the file.
 Pin the URL to a tag or a commit. The overview job mirrors the image to the
 kit's Hub repository, like the README. Its pull-request leg fails on a logo
 that breaks one of the script's rules, listed in `scripts/README.md`. It does

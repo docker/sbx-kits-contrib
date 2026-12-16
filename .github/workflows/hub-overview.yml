@@ -279,7 +279,8 @@ jobs:
       # refusal fails the job (ON_REFUSAL defaults to fail) with an error
       # annotation naming the kit and the rule. Not gated on the repository
       # being published: the pull request that adds a kit is the one that adds
-      # its logo.
+      # its logo. An SVG is read with python3, which the runner image
+      # has.
       #
       # When it runs. On a pull request this workflow is called by
       # publish-one-kit.yml, once for each kit build-and-publish-kits.yml
