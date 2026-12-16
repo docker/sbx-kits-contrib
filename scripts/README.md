@@ -257,13 +257,43 @@ scripts/hub-logo.sh claude                  # needs HUB_USERNAME / HUB_TOKEN
 
 Downloads the descriptor's `iconUrl` and uploads it to the kit's Hub repository
 through Hub's media endpoint. No `iconUrl` is a skip; an `iconUrl` that is the
-repository's own Hub logo URL is a skip too (nothing to mirror). Refuses an image
-that is not PNG or SVG by content, or one over `MAX_LOGO_BYTES` (1 MiB). Fetches
-what Hub serves and uploads only when the bytes differ, or when `FORCE=true`.
-The upload is the raw image body with its MIME type as `Content-Type`, which is
-the shape Hub's media endpoint accepts (a multipart form is rejected). Prints
-`source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`) and `detail=`
-for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub error, 2 a usage or kit error.
+repository's own Hub logo URL is a skip too (nothing to mirror). Fetches what
+Hub serves and uploads only when the bytes differ, or when `FORCE=true`. The
+upload is the raw image body with its MIME type as `Content-Type`, which is the
+shape Hub's media endpoint accepts (a multipart form is rejected).
+
+A logo that cannot be used is **refused**, which is a different outcome from an
+error. These are the refusals, and the first five are checked before logging in,
+so a dry run reports them:
+
+- the image is not PNG or SVG by content, or is empty;
+- it is over `MAX_LOGO_BYTES` (1 MiB);
+- it is a PNG wider or taller than `MAX_LOGO_PIXELS` (1000; Docker Hub answers
+  `maximum logo size is 1000x1000`);
+- it is an SVG whose root element has no usable size (Docker Hub answers
+  `invalid svg height`): only one of `width` and `height`, or neither and no
+  `viewBox` with a positive width and height;
+- the `iconUrl` answers 404 or 410;
+- Docker Hub answers the upload with 400, 413, 415 or 422. Its reason is reported.
+
+One case is repaired instead of refused: an SVG root with a `viewBox` and
+neither `width` nor `height` gets both from the viewBox (scaled down together
+when one is over `MAX_LOGO_PIXELS`), and that is what is uploaded. The drawing
+is unchanged. A PNG is never resized.
+
+`ON_REFUSAL` decides what a refusal does. `fail`, the default, is exit 3: the
+pull-request leg of `hub-overview.yml` uses it, so a bad logo fails the pull
+request that adds it. `warn` is exit 0 with `action=refused`: the default-branch
+leg uses it, so a logo Hub will not take does not fail an overview job whose
+README sync has already succeeded. Under GitHub Actions a refusal also prints an
+`::error::` or `::warning::` annotation and adds a line to the job summary, both
+naming the kit and the rule.
+
+Prints `source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`,
+`refused`) and `detail=` for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub
+error (a failed login, a 401, 403 or 5xx at the upload, a download that fails
+for any reason other than 404 or 410) under either policy, 2 a usage or kit
+error, 3 a refused logo.
 `HUB_API` points it at a stand-in server; `hub_logo_test.go` runs it against one.
 Logo files are not kept in this repository, on purpose.
 

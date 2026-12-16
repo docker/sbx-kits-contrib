@@ -75,7 +75,11 @@ For kits that have a corresponding tutorial on [docs.docker.com](https://docs.do
 
 ## Per-kit logo
 
-Set `iconUrl` in the descriptor to an image the vendor hosts (https, PNG or SVG, under 1 MiB). The overview job downloads it and uploads it to the kit's Hub repository, and re-uploads when the bytes change. Do not add logo files to the repository: they are third-party trademarks and the tree is Apache-2.0, so the only thing we store is the pointer. `DRY_RUN=true scripts/hub-logo.sh <kit>` shows what would be uploaded without logging in.
+Set `iconUrl` in the descriptor to an image the vendor hosts (https, PNG or SVG, under 1 MiB). Docker Hub has two more rules: a PNG is at most 1000x1000 pixels, and an SVG has a size on its root element. An SVG root with a `viewBox` and no `width` and `height` is fine: the script adds both from the viewBox before it uploads. Prefer a URL pinned to a tag or a commit over one on a branch, so the image cannot change under the kit.
+
+The overview job downloads the image and uploads it to the kit's Hub repository, and re-uploads when the bytes change. On a pull request the same job checks the logo without uploading it and fails, naming the kit and the rule, when Hub would refuse it. On the default branch a refused logo is a warning on the job and a line in its summary, not a failure: the image is at a third-party URL and can change with no commit here.
+
+Do not add logo files to the repository: they are third-party trademarks and the tree is Apache-2.0, so the only thing we store is the pointer. `DRY_RUN=true scripts/hub-logo.sh <kit>` runs the same checks locally without logging in, and exits 3 for a logo that would be refused.
 
 ## Network policy: declare every domain
 

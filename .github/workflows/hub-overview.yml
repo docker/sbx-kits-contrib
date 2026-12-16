@@ -38,6 +38,7 @@ on:
       - "*/README.md"
       - "*/*.yaml"
       - ".github/workflows/hub-overview.yml"
+      - "scripts/hub-logo.sh"
       - "scripts/hub-repo-ready.sh"
       - "scripts/kit-meta.sh"
   workflow_dispatch:
@@ -241,6 +242,15 @@ jobs:
       # The logo, from the descriptor's iconUrl, mirrored to the Hub
       # repository; idempotent against what Hub already serves. Logo files are
       # not kept in this repository (third-party trademarks). See scripts/hub-logo.sh.
+      #
+      # ON_REFUSAL=warn: a logo that cannot be used (Hub answers 400 for it, it
+      # is over a limit, its URL is gone) is a warning annotation and a line in
+      # the job summary, and the job stays green. By this step the overview is
+      # synced, the image is at a third-party URL that can change with no commit
+      # here, and a red leg on every push and every nightly hides the failures
+      # that need someone. The pull-request step below is where a bad logo
+      # fails. Everything that is not the logo's fault still fails this step: a
+      # login Hub refuses, a 401/403/5xx at the upload, a download that times out.
       - name: Sync the kit's logo
         id: logo
         if: steps.kit-repo.outputs.ready == 'true' && env.DRY_RUN != 'true'
@@ -250,6 +260,22 @@ jobs:
           HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_DELETE_PAT }}
           IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE || 'sbx' }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos && 'true' || 'false' }}
+          ON_REFUSAL: warn
+
+      # A pull request uploads nothing, but it is the only place a logo can be
+      # stopped before the merge: the step above is skipped on it, so an
+      # oversized PNG or an SVG without a size used to pass review and then fail
+      # this job on every push and every nightly. The dry run downloads the
+      # iconUrl and applies the same checks with no credential, and a refusal
+      # fails the job (ON_REFUSAL defaults to fail) with an error annotation
+      # naming the kit and the rule. Not gated on the repository being
+      # published: the pull request that adds a kit is the one that adds its logo.
+      - name: Check the kit's logo (pull request)
+        id: logo-check
+        if: env.DRY_RUN == 'true'
+        run: ./scripts/hub-logo.sh "${{ matrix.kit }}" >> "$GITHUB_OUTPUT"
+        env:
+          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE || 'sbx' }}
 
       # v2 synced a SECOND Hub page here, for the base image a kit built and
       # owned: `<kit>-image` took `<kit>/README.image.md`, gated on the kit
@@ -262,15 +288,27 @@ jobs:
       - name: Report what happened
         # Silence would read as "synced". A skipped page is a page still showing
         # whatever it showed before, which is worth saying out loud.
+        #
+        # The logo step's outputs arrive through env, not inline: `detail` can
+        # carry a URL from a descriptor or Hub's own words, and neither belongs
+        # in shell source.
+        env:
+          KIT_REPOSITORY: ${{ steps.meta.outputs.kit-repository }}
+          KIT_REPOSITORY_READY: ${{ steps.kit-repo.outputs.ready }}
+          LOGO_ACTION: ${{ steps.logo.outputs.action || steps.logo-check.outputs.action }}
+          LOGO_DETAIL: ${{ steps.logo.outputs.detail || steps.logo-check.outputs.detail }}
         run: |
           set -euo pipefail
           if [ "${DRY_RUN}" = "true" ]; then
             echo "::notice::Pull request — overviews validated, nothing written."
           fi
-          [ "${{ steps.kit-repo.outputs.ready }}" = "true" ] ||
-            echo "::notice::${{ steps.meta.outputs.kit-repository }} has nothing published — overview not synced."
-          case "${{ steps.logo.outputs.action }}" in
-            uploaded)  echo "::notice::${{ steps.meta.outputs.kit-repository }} logo uploaded from ${{ steps.logo.outputs.detail }}" ;;
-            unchanged) echo "logo unchanged (${{ steps.logo.outputs.detail }})" ;;
-            skipped)   echo "::notice::${{ steps.meta.outputs.kit-repository }} logo not synced: ${{ steps.logo.outputs.detail }}" ;;
+          [ "${KIT_REPOSITORY_READY}" = "true" ] ||
+            echo "::notice::${KIT_REPOSITORY} has nothing published — overview not synced."
+          case "${LOGO_ACTION}" in
+            uploaded)  echo "::notice::${KIT_REPOSITORY} logo uploaded from ${LOGO_DETAIL}" ;;
+            unchanged) echo "logo unchanged (${LOGO_DETAIL})" ;;
+            dry-run)   echo "logo validated, not uploaded (${LOGO_DETAIL})" ;;
+            skipped)   echo "::notice::${KIT_REPOSITORY} logo not synced: ${LOGO_DETAIL}" ;;
+            # hub-logo.sh has already written the warning and the summary line.
+            refused)   echo "logo refused, see the warning on this job (${LOGO_DETAIL})" ;;
           esac

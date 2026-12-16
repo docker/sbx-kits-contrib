@@ -262,9 +262,14 @@ pattern, and [CONTRIBUTING.md](../../../CONTRIBUTING.md#per-kit-readme) for the 
 per-kit README convention.
 
 Give the kit a logo by setting `iconUrl` to an image the vendor hosts (https,
-PNG or SVG, under 1 MiB). The overview job mirrors it to the kit's Hub
-repository, like the README. Do not add logo files to the repository; they are
-third-party trademarks. Check with `DRY_RUN=true scripts/hub-logo.sh <kit>`.
+PNG or SVG, under 1 MiB). Docker Hub also wants a PNG of at most 1000x1000
+pixels and an SVG with a size on its root element: `width` and `height`, or a
+`viewBox` alone, from which `scripts/hub-logo.sh` adds them. Pin the URL to a
+tag or a commit. The overview job mirrors the image to the kit's Hub
+repository, like the README, and its pull-request leg fails on a logo Hub would
+refuse. Do not add logo files to the repository; they are third-party
+trademarks. Check with `DRY_RUN=true scripts/hub-logo.sh <kit>`: exit 3 is a
+refused logo, and the message names the rule.
 
 CI on the repo skips the e2e legs (`e2e-release`, `e2e-nightly`) for fork PRs (Docker Hub secrets aren't exposed to fork-triggered workflows). Run e2e locally before you ask for review:
 

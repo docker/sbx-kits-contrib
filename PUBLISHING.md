@@ -352,7 +352,10 @@ page.
 
 The same job mirrors the descriptor's `iconUrl` to the repository logo, comparing
 against what Hub already serves and uploading only on change; `workflow_dispatch`
-with `force-logos` re-uploads everything. Logo files are not kept in this
+with `force-logos` re-uploads everything. A logo Hub will not take (a PNG over
+1000x1000, an SVG without a size, a URL that is gone) fails the pull request
+that adds it and is only a warning on the default branch, where the job stays
+green; a failed login or a Hub error still fails it. Logo files are not kept in this
 repository (third-party trademarks); the descriptor holds the pointer. The initial
 logos were copied from the v2 repositories by hand with the same script. See
 `scripts/hub-logo.sh`.
