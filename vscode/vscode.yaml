@@ -12,6 +12,9 @@ capabilities:
     config:
       install:
         allow:
+          # apt also reads the DHI Debian repositories of a DHI base.
+          - "deb.debian.org"
+          - "dhi.io"
           - "archive.ubuntu.com"
           - "security.ubuntu.com"
           - "ports.ubuntu.com"
@@ -26,6 +29,9 @@ capabilities:
           - "*.gallerycdn.vsassets.io"
       runtime:
         allow:
+          # apt also reads the DHI Debian repositories of a DHI base.
+          - "deb.debian.org"
+          - "dhi.io"
           - "archive.ubuntu.com"
           - "security.ubuntu.com"
           - "ports.ubuntu.com"

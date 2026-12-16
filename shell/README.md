@@ -6,7 +6,7 @@ definition, guides and overview live in the DHI catalog:
 [`docker-hardened-images/catalog/image/shell`](https://github.com/docker-hardened-images/catalog/tree/main/image/shell).
 
 ```console
-sbx run dhi.io/shell:latest /path/to/workspace
+sbx run docker.io/sbx/shell:latest /path/to/workspace
 ```
 
 `docker.io/sbx/shell` is now published from that definition, so the mixins

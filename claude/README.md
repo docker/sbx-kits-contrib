@@ -6,7 +6,7 @@ and overview live in the DHI catalog:
 [`docker-hardened-images/catalog/image/claude`](https://github.com/docker-hardened-images/catalog/tree/main/image/claude).
 
 ```console
-sbx run dhi.io/claude:latest /path/to/workspace
+sbx run docker.io/sbx/claude:latest /path/to/workspace
 ```
 
 It still `provides: ["claude"]`, so the mixins here that
