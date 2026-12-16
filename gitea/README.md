@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/gitea`](https://hub.docker.com/r/sbx/gitea) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/gitea)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=gitea` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # gitea — Gitea instance auth
 
 A mixin kit that wires a [Gitea](https://about.gitea.com/) access token into the sandbox proxy, so an agent can use **git over HTTPS**, the **Gitea REST API**, and the **`tea` CLI** against your instance — self-hosted or `gitea.com` — without the token ever entering the container. Pairs with any base agent (claude, codex, gemini, …).
@@ -21,7 +27,7 @@ sbx run --kit "docker.io/sbx/gitea-kit:latest" --kit-arg gitea.host=git.example.
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitea" --kit-arg gitea.host=git.example.com claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitea" --kit-arg gitea.host=git.example.com claude
 sbx run --kit ./gitea/ --kit-arg gitea.host=git.example.com claude
 ```
 

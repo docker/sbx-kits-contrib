@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/openhands`](https://hub.docker.com/r/sbx/openhands) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/openhands)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `openhands` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/openhands-image
 
 Base image for the OpenHands kit for

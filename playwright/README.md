@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/playwright`](https://hub.docker.com/r/sbx/playwright) instead**, the Sandbox Kit v3 version, maintained as a Docker Hardened Image.
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=playwright` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # playwright
 
 A mixin kit that installs the **Playwright** browser-automation toolchain inside the sandbox: the `playwright` CLI and `@playwright/test` **v1.61.1** from npm, plus **Chromium** (and its headless shell) with all required system libraries. Pair it with any agent (Claude, Gemini, …) to let the agent write and run end-to-end tests, scrape or screenshot pages, generate PDFs, and debug web apps served inside the sandbox — all headless, all sandbox-local.
@@ -11,7 +17,7 @@ sbx run claude --kit "docker.io/sbx/playwright-kit:latest" .
 Or straight from this repository over git:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=playwright" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=playwright" claude
 ```
 
 Or with a local clone of this repo:

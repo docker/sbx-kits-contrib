@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/nanobot`](https://hub.docker.com/r/sbx/nanobot) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/nanobot)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `nanobot` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/nanobot-image
 
 Base image for the nanobot kit for

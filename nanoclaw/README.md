@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/nanoclaw`](https://hub.docker.com/r/sbx/nanoclaw) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/nanoclaw)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=nanoclaw` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # nanoclaw
 
 [NanoClaw](https://github.com/nanocoai/nanoclaw) is a local AI assistant
@@ -18,7 +24,7 @@ sbx run --name nanoclaw --kit "docker.io/sbx/nanoclaw-kit:latest" nanoclaw
 Or from a git URL targeting this repository:
 
 ```console
-sbx run --name nanoclaw --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=nanoclaw" nanoclaw
+sbx run --name nanoclaw --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=nanoclaw" nanoclaw
 ```
 
 Or with a local clone of this repository:

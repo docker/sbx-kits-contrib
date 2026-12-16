@@ -1,14 +1,32 @@
 # Contributing
 
-> [!IMPORTANT]
-> **Upcoming v3 transition:** We will rename `main` to `v2` and deprecate it,
-> and rename `v3` to `main`.
+> [!WARNING]
+> **This branch (`v2`) is discontinued and does not accept contributions.** It
+> holds the legacy Sandbox Kit v2 kits (`spec.yaml`) and it is frozen: no CI, no
+> nightly builds, no releases, no dependency updates, and no pull requests.
 >
-> All PRs that add or update kits must use the **v3 specification format**.
-> Target `v3` until the branches are renamed, then target `main`.
-> If you already have an open kit PR, update it to v3 and change its base to `v3`.
-> Follow the [v3 contribution and migration guide](https://github.com/docker/sbx-kits-contrib/blob/v3/CONTRIBUTING.md).
-> The documentation below describes the legacy v2 format.
+> - **Contribute in the v3 format, against `main`.** Follow the
+>   [v3 contribution guide](https://github.com/docker/sbx-kits-contrib/blob/main/CONTRIBUTING.md)
+>   and, for a kit that exists here, the
+>   [migration guide](https://github.com/docker/sbx-kits-contrib/blob/main/CONTRIBUTING.md#migrating-a-kit-to-v3).
+> - **Use the v3 kits instead:** `docker.io/sbx/<kit>`. Their sources are on
+>   [`main`](https://github.com/docker/sbx-kits-contrib/tree/main). Kits that moved to the Docker Hardened Images
+>   catalog only have a README there, and `gemini` and `shell-docker` have no
+>   v3 kit in this repository.
+> - **sbx does not mix v2 and v3 kits in one sandbox**, and the built-in agents
+>   are v3 kits. A kit from this branch
+>   (`git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=<kit>`) is
+>   only an option when every kit in the sandbox, the agent included, is v2.
+> - **What this branch published to Docker Hub stays as it is.** The
+>   `sbx/<kit>-kit` artifacts were last published on 2026-12-09. The nightly
+>   build had been failing since 2026-11-25, and the `sbx/<kit>-image` base
+>   images get no more base image, package or agent updates.
+> - **The v2 TCK in [`tck/`](./tck) on this branch is newer than the copy on
+>   `main`.** To validate a v2 kit, use this one.
+> - Details and what to change on your side: [#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+>
+> The documentation below describes the v2 format as it was when the branch was
+> frozen. The CI workflows it mentions were removed from this branch.
 
 This repo collects community-contributed kits for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/). New kits, fixes to existing ones, and improvements to the shared `spec/` and `tck/` packages are all welcome.
 

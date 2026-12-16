@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/panw-siem-telemetry`](https://hub.docker.com/r/sbx/panw-siem-telemetry) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/panw-siem-telemetry)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=panw-siem-telemetry` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # panw-siem-telemetry - forward sandbox telemetry to a SIEM
 
 A mixin kit that ships sandbox observability (process, network, file, and agent-activity logs) to a **SIEM HTTP event collector** via a background [Fluent Bit](https://fluentbit.io/) forwarder, for dashboards, correlation, and automated response. Part of the Palo Alto Networks (PANW) integration alongside [`panw-endpoint-enforcement`](../panw-endpoint-enforcement/); it targets Cortex XSIAM's HTTP Collector but works with any HTTP event collector.
@@ -25,7 +31,7 @@ sbx run --kit "docker.io/sbx/panw-siem-telemetry-kit:latest" --kit-arg panw-siem
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=panw-siem-telemetry" --kit-arg panw-siem-telemetry.siemCollectorHost=collector.example.com claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=panw-siem-telemetry" --kit-arg panw-siem-telemetry.siemCollectorHost=collector.example.com claude
 sbx run --kit ./panw-siem-telemetry/ --kit-arg panw-siem-telemetry.siemCollectorHost=collector.example.com claude
 ```
 

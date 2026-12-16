@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/shell`](https://hub.docker.com/r/sbx/shell) instead**, the Sandbox Kit v3 version, maintained as a Docker Hardened Image.
+>
+> It is the base image of the frozen Sandbox Kit v2 `shell` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/shell-image
 
 Base image for the `shell` kit for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/): a sandbox with no agent installed, built to be the base other kit images build on.

@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/zeroclaw`](https://hub.docker.com/r/sbx/zeroclaw) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/zeroclaw)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=zeroclaw` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # zeroclaw
 
 A standalone sandbox kit (`kind: sandbox`, the v2 spec naming) for
@@ -21,7 +27,7 @@ $ sbx run --kit "docker.io/sbx/zeroclaw-kit:latest" zeroclaw
 Or from a git URL targeting this repo:
 
 ```console
-$ sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=zeroclaw" zeroclaw
+$ sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=zeroclaw" zeroclaw
 ```
 
 On attach the entrypoint runs `zeroclaw daemon` (gateway, channels,

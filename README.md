@@ -2,14 +2,29 @@
 
 Community-contributed kits for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/).
 
-> [!IMPORTANT]
-> **Upcoming v3 transition:** We will rename `main` to `v2` and deprecate it,
-> and rename `v3` to `main`.
+> [!WARNING]
+> **This branch (`v2`) is discontinued.** It holds the legacy Sandbox Kit v2
+> kits (`spec.yaml`) and it is frozen: no CI, no nightly builds, no releases, no
+> dependency updates, and no pull requests.
 >
-> All PRs that add or update kits must use the **v3 specification format**.
-> Target `v3` until the branches are renamed, then target `main`.
-> Follow the [v3 contribution and migration guide](https://github.com/docker/sbx-kits-contrib/blob/v3/CONTRIBUTING.md).
-> The documentation below describes the legacy v2 format.
+> - **Use the v3 kits instead:** `docker.io/sbx/<kit>`. Their sources are on
+>   [`main`](https://github.com/docker/sbx-kits-contrib/tree/main). Kits that moved to the Docker Hardened Images
+>   catalog only have a README there, and `gemini` and `shell-docker` have no
+>   v3 kit in this repository.
+> - **sbx does not mix v2 and v3 kits in one sandbox**, and the built-in agents
+>   are v3 kits. A kit from this branch
+>   (`git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=<kit>`) is
+>   only an option when every kit in the sandbox, the agent included, is v2.
+> - **What this branch published to Docker Hub stays as it is.** The
+>   `sbx/<kit>-kit` artifacts were last published on 2026-12-09. The nightly
+>   build had been failing since 2026-11-25, and the `sbx/<kit>-image` base
+>   images get no more base image, package or agent updates.
+> - **The v2 TCK in [`tck/`](./tck) on this branch is newer than the copy on
+>   `main`.** To validate a v2 kit, use this one.
+> - Details and what to change on your side: [#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+>
+> The documentation below describes the v2 format as it was when the branch was
+> frozen. The CI workflows it mentions were removed from this branch.
 
 Each top-level directory containing a `spec.yaml` is a **kit** — a declarative artifact with that `spec.yaml` and an optional `files/` directory, extending sandbox agents with additional capabilities. A `kind: sandbox` kit may also carry a `Dockerfile` for the image its sandbox boots from (see [`kiro/`](./kiro)); CI builds and publishes that image as `docker.io/sbx/<kit>-image` — see [`PUBLISHING.md`](./PUBLISHING.md).
 
@@ -46,15 +61,15 @@ sbx run --kit "docker.io/sbx/code-server-kit:latest" claude
 Or target this repo directly over git:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=code-server" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=code-server" claude
 ```
 
 The fragment after `#` accepts two parameters, both optional:
 
 | Parameter | Purpose | Example |
 | --- | --- | --- |
-| `dir` | Subdirectory inside the repo containing the kit | `#dir=code-server` |
-| `ref` | Git ref to check out — branch, tag, or commit SHA | `#ref=v1.0.0` |
+| `dir` | Subdirectory inside the repo containing the kit | `dir=code-server` |
+| `ref` | Git ref to check out — branch, tag, or commit SHA | `ref=v2` |
 
 Combine them with `&`:
 
@@ -63,18 +78,18 @@ Combine them with `&`:
 sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v0.2.0&dir=code-server" claude
 
 # Track a branch (less stable; the kit may change under you)
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=main&dir=code-server" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=code-server" claude
 
 # Pin to an exact commit SHA — fully reproducible
 sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=abc1234&dir=code-server" claude
 ```
 
-Without `ref`, sbx clones the default branch shallowly. With a branch or tag, sbx clones at that ref shallowly. With a commit SHA, sbx clones fully and checks out the commit.
+Without `ref`, sbx clones the default branch shallowly: that is `main`, which holds the v3 kits, so a v2 kit from this repo always needs `ref=v2` (or a tag or commit SHA of the v2 line). With a branch or tag, sbx clones at that ref shallowly. With a commit SHA, sbx clones fully and checks out the commit.
 
 You can also use SSH instead of HTTPS for private repos:
 
 ```console
-sbx run --kit "git+ssh://git@github.com/docker/sbx-kits-contrib.git#dir=code-server" claude
+sbx run --kit "git+ssh://git@github.com/docker/sbx-kits-contrib.git#ref=v2&dir=code-server" claude
 ```
 
 For local development, point `--kit` at a directory:
@@ -286,7 +301,7 @@ Each subtest (`env`, `files/<path>`, `tmpfs/<path>`, `agentContext`, `prompt`) r
 
 ### Running in CI
 
-The e2e legs in [`.github/workflows/tck.yml`](.github/workflows/tck.yml) run alongside the default `test-kit` job, via the reusable [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml). Each signs in to Docker Hub using `DOCKERPUBLICBOT_USERNAME` / `DOCKERPUBLICBOT_WRITE_PAT` repo secrets, then runs the e2e test once per detected kit — against three `sbx` channels:
+The e2e legs in [`.github/workflows/tck.yml`](https://github.com/docker/sbx-kits-contrib/blob/6ebceacf01903b57db212148dc476e460d6dccf0/.github/workflows/tck.yml) run alongside the default `test-kit` job, via the reusable [`.github/workflows/e2e.yml`](https://github.com/docker/sbx-kits-contrib/blob/6ebceacf01903b57db212148dc476e460d6dccf0/.github/workflows/e2e.yml). Each signs in to Docker Hub using `DOCKERPUBLICBOT_USERNAME` / `DOCKERPUBLICBOT_WRITE_PAT` repo secrets, then runs the e2e test once per detected kit — against three `sbx` channels:
 
 - **`e2e-release`** downloads the latest tagged `sbx` release. This is the channel users have today, so it **gates the PR** through the stable `e2e` job (the required status check).
 - **`e2e-nightly`** downloads the rolling `nightly` build, so kits are also exercised against what `sbx` will ship next. It is **informational only** — a broken nightly shows a red check but never blocks merge. The `e2e-nightly-report` job echoes its outcome to the run log and the job summary.

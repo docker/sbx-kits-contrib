@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/grafana`](https://hub.docker.com/r/sbx/grafana) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/grafana)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=grafana` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # grafana 
 
 A mixin kit that installs the official [Grafana MCP server](https://github.com/grafana/mcp-grafana) (`mcp-grafana`) plus the `grafana-client` Python library, pre-wired to a **local Grafana** on the host: search dashboards, list datasources, and run Prometheus/Loki queries. No cloud account, no API token.
@@ -17,7 +23,7 @@ sbx run --kit "docker.io/sbx/grafana-kit:latest" claude
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=grafana" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=grafana" claude
 sbx run --kit ./grafana/ claude
 ```
 

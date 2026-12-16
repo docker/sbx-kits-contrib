@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/openhands-canvas`](https://hub.docker.com/r/sbx/openhands-canvas) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/openhands-canvas)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=openhands-canvas` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # openhands-canvas - OpenHands Agent Canvas (web UI)
 
 A `kind: sandbox` kit that runs [OpenHands](https://github.com/All-Hands-AI/OpenHands) **Agent Canvas** - the browser UI plus agent-server - as a self-contained Docker sandbox on port 8000. Multi-provider (Anthropic / OpenAI / Google); API keys stay proxy-managed and never enter the sandbox. A headless runner is also installed for automation.
@@ -18,7 +24,7 @@ Open <http://localhost:8000>.
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run -p 8000 --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=openhands-canvas" openhands-canvas
+sbx run -p 8000 --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=openhands-canvas" openhands-canvas
 sbx run -p 8000 --kit ./openhands-canvas/ openhands-canvas
 ```
 

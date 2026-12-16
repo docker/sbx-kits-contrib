@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/smolagents`](https://hub.docker.com/r/sbx/smolagents) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/smolagents)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=smolagents` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # smolagents
 
 A mixin that installs [Hugging Face smolagents](https://huggingface.co/docs/smolagents/index)
@@ -16,8 +22,8 @@ sbx run claude --kit "docker.io/sbx/smolagents-kit:latest" ~/my-project
 Or from a git URL targeting this repo:
 
 ```console
-sbx run shell --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=smolagents" ~/my-project
-sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=smolagents" ~/my-project
+sbx run shell --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=smolagents" ~/my-project
+sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=smolagents" ~/my-project
 ```
 
 Once attached, the command-line tools are available:

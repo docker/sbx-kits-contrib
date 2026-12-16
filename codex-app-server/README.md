@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/codex-app-server`](https://hub.docker.com/r/sbx/codex-app-server) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/codex-app-server)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=codex-app-server` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # codex-app-server
 
 Drive a sandboxed [Codex](https://openai.com/codex) session from the
@@ -46,7 +52,7 @@ sbx_codex() {
     local path="${2:-.}"
     local kit="docker.io/sbx/codex-app-server-kit:latest"
     # Or, from a git URL targeting this repo, instead of the published OCI artifact:
-    #   local kit="git+https://github.com/docker/sbx-kits-contrib.git#dir=codex-app-server"
+    #   local kit="git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=codex-app-server"
 
     if ! sbx ls -q | grep -qx "$name"; then
         sbx create --clone --kit "$kit" --name "$name" codex "$path" || return
@@ -149,7 +155,7 @@ Then per sandbox:
 ```console
 sbx create --kit "docker.io/sbx/codex-app-server-kit:latest" --name myproject codex ~/myproject
 # Or from a git URL targeting this repo:
-# $ sbx create --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=codex-app-server" --name myproject codex ~/myproject
+# $ sbx create --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=codex-app-server" --name myproject codex ~/myproject
 sbx-codex-attach myproject
 # … later, when done with the GUI integration for this sandbox …
 sbx-codex-detach myproject

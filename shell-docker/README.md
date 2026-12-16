@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued.** There is no Sandbox Kit v3 version under this name in this repository; the current kits are listed on [`main`](https://github.com/docker/sbx-kits-contrib/tree/main).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=shell-docker` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # shell-docker
 
 The [`shell`](../shell) kit with a Docker engine: the same agentless login
@@ -21,7 +27,7 @@ sbx run docker.io/sbx/shell-docker-kit:latest
 Or from a git URL targeting this repo:
 
 ```console
-sbx run "git+https://github.com/docker/sbx-kits-contrib.git#dir=shell-docker"
+sbx run "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=shell-docker"
 ```
 
 Or from a local clone:

@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/mend-ai-security`](https://hub.docker.com/r/sbx/mend-ai-security) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/mend-ai-security)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=mend-ai-security` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # Mend AI Security
 
 A [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) **`kind: mixin`**
@@ -56,7 +62,7 @@ sbx run claude \
 **Local clone:**
 
 ```bash
-git clone https://github.com/docker/sbx-kits-contrib.git
+git clone --branch v2 https://github.com/docker/sbx-kits-contrib.git
 sbx run claude --kit ./sbx-kits-contrib/mend-ai-security/ .
 ```
 

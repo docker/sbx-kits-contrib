@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/junie`](https://hub.docker.com/r/sbx/junie) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/junie)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `junie` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/junie-image
 
 Base image for the Junie kit for

@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/openhands`](https://hub.docker.com/r/sbx/openhands) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/openhands)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=openhands` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # openhands
 
 A standalone sandbox kit (`kind: sandbox`, `schemaVersion: "2"`) for
@@ -70,7 +76,7 @@ sbx run --kit "docker.io/sbx/openhands-kit:latest" openhands
 Or from a git URL targeting this repo:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=openhands" openhands
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=openhands" openhands
 ```
 
 Or with a local clone:

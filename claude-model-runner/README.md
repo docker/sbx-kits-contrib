@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/claude-model-runner`](https://hub.docker.com/r/sbx/claude-model-runner) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/claude-model-runner)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=claude-model-runner` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # claude-model-runner
 
 A mixin that points the built-in `claude` agent at a local
@@ -27,7 +33,7 @@ sbx run --kit "docker.io/sbx/claude-model-runner-kit:latest" claude ~/my-project
 Or from a git URL or a local clone of this repo:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=claude-model-runner" claude ~/my-project
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=claude-model-runner" claude ~/my-project
 sbx run --kit ./claude-model-runner/ claude ~/my-project
 ```
 
@@ -42,7 +48,7 @@ directory, change the anchored value at `&model "gpt-oss"`, and pass
 ```console
 mkdir claude-model-runner
 curl -o claude-model-runner/spec.yaml \
-    https://raw.githubusercontent.com/docker/sbx-kits-contrib/main/claude-model-runner/spec.yaml
+    https://raw.githubusercontent.com/docker/sbx-kits-contrib/v2/claude-model-runner/spec.yaml
 # edit `&model "gpt-oss"` in claude-model-runner/spec.yaml
 sbx run --kit ./claude-model-runner claude ~/my-project
 ```

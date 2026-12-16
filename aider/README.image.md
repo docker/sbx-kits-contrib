@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/aider`](https://hub.docker.com/r/sbx/aider) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/aider)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `aider` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/aider-image
 
 Base image for the Aider kit for
@@ -26,7 +32,7 @@ exactly, and at that pin litellm never inspects the shape of the `api_key`
 it's handed — it always sets `x-api-key`. A subscription (Claude Code OAuth)
 token can't be presented correctly through this pin, so the kit only wires
 an API-key credential. See the
-[kit's README](https://github.com/docker/sbx-kits-contrib/blob/main/aider/README.md)
+[kit's README](https://github.com/docker/sbx-kits-contrib/blob/v2/aider/README.md)
 for the full auth writeup.
 
 ## Kit

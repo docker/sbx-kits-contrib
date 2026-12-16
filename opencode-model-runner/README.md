@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/opencode-model-runner`](https://hub.docker.com/r/sbx/opencode-model-runner) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/opencode-model-runner)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=opencode-model-runner` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # opencode-model-runner
 
 A fork of the built-in `opencode` agent that routes all model API calls to a
@@ -27,7 +33,7 @@ sbx run --kit "docker.io/sbx/opencode-model-runner-kit:latest" opencode-model-ru
 Or from a git URL or a local clone of this repo:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=opencode-model-runner" opencode-model-runner ~/my-project
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=opencode-model-runner" opencode-model-runner ~/my-project
 sbx run --kit ./opencode-model-runner/ opencode-model-runner ~/my-project
 ```
 

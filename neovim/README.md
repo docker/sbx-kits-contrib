@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/neovim`](https://hub.docker.com/r/sbx/neovim) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/neovim)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=neovim` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # neovim
 
 A mixin that installs the latest stable [Neovim](https://neovim.io) release and injects a bundled `~/.config/nvim` into the sandbox.
@@ -13,8 +19,8 @@ sbx run claude --kit "docker.io/sbx/neovim-kit:latest" ~/my-project
 Or from a git URL targeting this repo:
 
 ```console
-sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=neovim" ~/my-project
-sbx run shell  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=neovim" ~/my-project
+sbx run claude --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=neovim" ~/my-project
+sbx run shell  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=neovim" ~/my-project
 ```
 
 ## Bringing your own config
@@ -22,7 +28,7 @@ sbx run shell  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=neo
 The kit ships a minimal starter `init.lua`. To use your personal config, run the bundled `sync-config.sh` once from the kit directory:
 
 ```bash
-git clone https://github.com/docker/sbx-kits-contrib.git
+git clone --branch v2 https://github.com/docker/sbx-kits-contrib.git
 cd sbx-kits-contrib/neovim
 ./sync-config.sh
 sbx run claude --kit . ~/my-project

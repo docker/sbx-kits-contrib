@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/open-interpreter`](https://hub.docker.com/r/sbx/open-interpreter) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/open-interpreter)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=open-interpreter` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # open-interpreter
 
 A sandbox kit (`kind: sandbox`) for [Open Interpreter](https://www.openinterpreter.com/) —
@@ -42,7 +48,7 @@ Or from a git URL targeting this repo:
 
 ```console
 # From this repo (tracks default branch)
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=open-interpreter" open-interpreter
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=open-interpreter" open-interpreter
 
 # Pinned to a tag
 sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v1.0.0&dir=open-interpreter" open-interpreter

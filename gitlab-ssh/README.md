@@ -1,3 +1,9 @@
+> **This v2 kit is discontinued. Use [`docker.io/sbx/gitlab-ssh`](https://hub.docker.com/r/sbx/gitlab-ssh) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/gitlab-ssh)).
+>
+> This copy is the older Sandbox Kit v2 build, frozen on the `v2` branch: no fixes, no builds, no releases. sbx does not mix v2 kits with v3 kits or the built-in agents, so `#ref=v2&dir=gitlab-ssh` is only an option when every kit in the sandbox, the agent included, is v2.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # gitlab-ssh
 
 A mixin that appends a GitLab instance's SSH host keys to
@@ -42,7 +48,7 @@ sbx run --kit "docker.io/sbx/gitlab-ssh-kit:latest" claude
 Or from a git URL targeting this repo:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab-ssh" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab-ssh" claude
 ```
 
 ## Arguments
@@ -69,7 +75,7 @@ trailing comment — and pass them, quoted because of the space:
 
 ```console
 sbx run \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab-ssh" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab-ssh" \
   --kit-arg host=gitlab.acme.example \
   --kit-arg "hostKey=ssh-ed25519 AAAAC3Nz..." \
   claude
@@ -95,8 +101,8 @@ Combine with the [`gitlab`](../gitlab/) kit to get both `glab`/API auth
 
 ```console
 sbx run \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab" \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab-ssh" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab-ssh" \
   claude
 ```
 
@@ -106,8 +112,8 @@ For a self-managed instance, both kits declare `host`, and a bare
 
 ```console
 sbx run \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab" \
-  --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=gitlab-ssh" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab" \
+  --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v2&dir=gitlab-ssh" \
   --kit-arg host=gitlab.acme.example \
   --kit-arg service=gitlab-acme \
   --kit-arg "hostKey=ssh-ed25519 AAAAC3Nz..." \

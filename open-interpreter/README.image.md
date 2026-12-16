@@ -1,3 +1,9 @@
+> **This image is discontinued. Use [`docker.io/sbx/open-interpreter`](https://hub.docker.com/r/sbx/open-interpreter) instead**, the Sandbox Kit v3 version ([source](https://github.com/docker/sbx-kits-contrib/tree/main/open-interpreter)).
+>
+> It is the base image of the frozen Sandbox Kit v2 `open-interpreter` kit and is no longer rebuilt: no base image, package or agent updates.
+>
+> Details: [docker/sbx-kits-contrib#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
 # sbx/open-interpreter-image
 
 Base image for the Open Interpreter kit for
@@ -28,7 +34,7 @@ Unlike Aider, this image installs open-interpreter's own dependency range
 for litellm (`>=1.41.26,<2.0.0`) unmodified — a fresh install already
 resolves a version with working Anthropic OAuth support, proven at build
 time (see the
-[Dockerfile](https://github.com/docker/sbx-kits-contrib/blob/main/open-interpreter/Dockerfile)).
+[Dockerfile](https://github.com/docker/sbx-kits-contrib/blob/v2/open-interpreter/Dockerfile)).
 
 Runs as the non-root `agent` user, with
 `CMD ["/usr/local/bin/open-interpreter-start"]`.
