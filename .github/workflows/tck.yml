@@ -35,6 +35,18 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request supersedes the run still going for the previous
+# one, so cancel it instead of letting its jobs hold runners. A run can fan out
+# to every kit (a change to a workflow or to scripts/ tests the full set), so a
+# superseded run is a lot of wasted jobs.
+#
+# Pushes to main and v3 are keyed by commit SHA, so no push ever shares a group
+# with another and none is cancelled or dropped: every commit still gets its own
+# full run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   detect-changes:
     runs-on: ubuntu-latest
