@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +18,10 @@ import (
 )
 
 // fakeHub stands in for hub.docker.com: the login endpoint, the media alias
-// (302 to the stored asset, 404 when there is none) and the multipart upload.
+// (302 to the stored asset, 404 when there is none) and the upload. It also
+// serves the images an iconUrl points at, under /assets. It speaks TLS, because
+// the script only downloads an https iconUrl; caFile is its certificate, which
+// runHubLogo hands to curl.
 type fakeHub struct {
 	mu        sync.Mutex
 	logos     map[string][]byte // "ns%2Fkit" -> bytes
@@ -25,10 +29,15 @@ type fakeHub struct {
 	rejectSVG bool              // true: the server refuses image/svg+xml, to exercise the refusal path
 	// true: refuse an SVG whose root element has no width and height, as Docker Hub does.
 	requireSVGSize bool
-	uploadStatus   int            // non-zero: answer every upload with this status
-	loginStatus    int            // non-zero: answer every login with this status
-	failAssets     map[string]int // asset name -> status to answer its download with
+	uploadStatus   int               // non-zero: answer every upload with this status
+	uploadBody     string            // the body sent with uploadStatus; empty means {"message":"no"}
+	dropUploads    bool              // true: close the connection on an upload, with no answer
+	loginStatus    int               // non-zero: answer every login with this status
+	loginBody      string            // non-empty: the body of a successful login
+	failAssets     map[string]int    // asset name -> status to answer its download with
+	redirects      map[string]string // asset name -> URL its download redirects to
 	srv            *httptest.Server
+	caFile         string
 }
 
 func newFakeHub(t *testing.T) *fakeHub {
@@ -44,6 +53,10 @@ func newFakeHub(t *testing.T) *fakeHub {
 			http.Error(w, `{"detail":"Incorrect authentication credentials"}`, h.loginStatus)
 			return
 		}
+		if h.loginBody != "" {
+			fmt.Fprint(w, h.loginBody)
+			return
+		}
 		fmt.Fprint(w, `{"token":"test-jwt"}`)
 	})
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +65,10 @@ func newFakeHub(t *testing.T) *fakeHub {
 		name := strings.TrimPrefix(r.URL.EscapedPath(), "/assets/")
 		if status, bad := h.failAssets[name]; bad {
 			http.Error(w, "unavailable", status)
+			return
+		}
+		if to, ok := h.redirects[name]; ok {
+			http.Redirect(w, r, to, http.StatusFound)
 			return
 		}
 		b, ok := h.logos[name]
@@ -84,8 +101,15 @@ func newFakeHub(t *testing.T) *fakeHub {
 				http.Error(w, fmt.Sprintf(`{"details":{"reason":"unsupported image type: %s"},"message":"uploaded image is invalid"}`, ct), http.StatusBadRequest)
 				return
 			}
+			if h.dropUploads {
+				panic(http.ErrAbortHandler)
+			}
 			if h.uploadStatus != 0 {
-				http.Error(w, `{"message":"no"}`, h.uploadStatus)
+				body := h.uploadBody
+				if body == "" {
+					body = `{"message":"no"}`
+				}
+				http.Error(w, body, h.uploadStatus)
 				return
 			}
 			b, _ := io.ReadAll(r.Body)
@@ -103,8 +127,13 @@ func newFakeHub(t *testing.T) *fakeHub {
 			http.Error(w, "method", http.StatusMethodNotAllowed)
 		}
 	})
-	h.srv = httptest.NewServer(mux)
+	h.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(h.srv.Close)
+	h.caFile = filepath.Join(t.TempDir(), "ca.pem")
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.srv.Certificate().Raw})
+	if err := os.WriteFile(h.caFile, ca, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return h
 }
 
@@ -157,6 +186,11 @@ type result struct {
 	code    int
 }
 
+// runHubLogo runs the script with an environment built here, not inherited:
+// under GitHub Actions the real GITHUB_ACTIONS, GITHUB_STEP_SUMMARY and
+// GITHUB_OUTPUT would otherwise reach it, and every refusal test would write
+// into the job summary of the run that is testing it. A test that wants one of
+// them passes it in env; a later entry wins.
 func runHubLogo(t *testing.T, hub *fakeHub, root, kit string, env ...string) result {
 	t.Helper()
 	script, err := filepath.Abs("hub-logo.sh")
@@ -164,7 +198,14 @@ func runHubLogo(t *testing.T, hub *fakeHub, root, kit string, env ...string) res
 		t.Fatal(err)
 	}
 	cmd := exec.Command(script, kit)
-	cmd.Env = append(os.Environ(),
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + t.TempDir(),
+		"TMPDIR=" + t.TempDir(),
+		// curl trusts the fake hub's certificate and nothing else.
+		"CURL_CA_BUNDLE=" + hub.caFile,
+	}
+	cmd.Env = append(cmd.Env,
 		"REPO_ROOT="+root,
 		"HUB_API="+hub.srv.URL,
 		"IMAGE_NAMESPACE=sbx",
@@ -530,5 +571,350 @@ func TestHubLogo_LoginFailureStillFails(t *testing.T) {
 		if r := runHubLogo(t, hub, root, "vale", "ON_REFUSAL="+policy); r.code != 1 || r.outputs["action"] != "" || !strings.Contains(r.stderr, "error: Hub login failed") {
 			t.Errorf("%s: code=%d outputs=%v stderr=%q, want exit 1", policy, r.code, r.outputs, r.stderr)
 		}
+	}
+}
+
+// A descriptor is not trusted input: only an https iconUrl is downloaded. A
+// value that starts with "-" must never reach curl as an option, and a local
+// file or a plain http host is not fetched.
+func TestHubLogo_OnlyHTTPSIconURLs(t *testing.T) {
+	hub := newFakeHub(t)
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(pngBytes) }))
+	t.Cleanup(plain.Close)
+	local := filepath.Join(t.TempDir(), "logo.png")
+	if err := os.WriteFile(local, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dumped := filepath.Join(t.TempDir(), "dumped-headers")
+	hub.logos["src-png"] = pngBytes
+	icons := map[string]string{
+		"option": "--dump-header=" + dumped + " " + hub.srv.URL + "/assets/src-png",
+		"dash":   "-o" + dumped,
+		"file":   "file://" + local,
+		"http":   plain.URL + "/logo.png",
+		"upper":  "HTTPS://example.invalid/logo.png",
+	}
+	kits := map[string]map[string]string{}
+	for kit, icon := range icons {
+		kits[kit] = map[string]string{kit + ".yaml": "schemaVersion: \"3\"\nkind: mixin\niconUrl: " + icon + "\n"}
+	}
+	root := repoFixture(t, kits)
+	for kit := range icons {
+		r := runHubLogo(t, hub, root, kit)
+		if r.code != 3 || r.outputs["action"] != "refused" || !strings.Contains(r.outputs["detail"], "is not an https:// URL") {
+			t.Errorf("%s: code=%d outputs=%v stderr=%q, want exit 3 for a URL that is not https", kit, r.code, r.outputs, r.stderr)
+		}
+	}
+	if _, err := os.Stat(dumped); err == nil {
+		t.Errorf("curl read an iconUrl as an option and wrote %s", dumped)
+	}
+	if len(hub.uploads) != 0 {
+		t.Fatalf("nothing should have been uploaded, got %v", hub.uploads)
+	}
+}
+
+// An https iconUrl that redirects to plain http is not followed. That is a
+// failed download (exit 1), not a logo.
+func TestHubLogo_RedirectCannotLeaveHTTPS(t *testing.T) {
+	hub := newFakeHub(t)
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(pngBytes) }))
+	t.Cleanup(plain.Close)
+	hub.redirects = map[string]string{"hop": plain.URL + "/logo.png"}
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "hop")["k.yaml"]}})
+	r := runHubLogo(t, hub, root, "vale")
+	if r.code != 1 || r.outputs["action"] != "" || !strings.Contains(r.stderr, "could not download iconUrl") || len(hub.uploads) != 0 {
+		t.Fatalf("code=%d outputs=%v uploads=%d stderr=%q, want exit 1 and no upload", r.code, r.outputs, len(hub.uploads), r.stderr)
+	}
+}
+
+// A URL that answers 410 is gone for good, like a 404: a refusal.
+func TestHubLogo_GoneIconURLIsARefusal(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.failAssets = map[string]int{"gone": http.StatusGone}
+	root := repoFixture(t, map[string]map[string]string{"gone": {"gone.yaml": withIcon(hub, "gone")["k.yaml"]}})
+	r := runHubLogo(t, hub, root, "gone")
+	if r.code != 3 || r.outputs["action"] != "refused" || !strings.Contains(r.outputs["detail"], "(HTTP 410): the file is not there") {
+		t.Fatalf("code=%d outputs=%v stderr=%q", r.code, r.outputs, r.stderr)
+	}
+}
+
+// `%` is the escape character of a workflow command, so a `%2F` in the rule is
+// written `%252F` in the annotation. The output and the summary keep it as is.
+func TestHubLogo_AnnotationEscapesPercent(t *testing.T) {
+	hub := newFakeHub(t)
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "no%2Fsuch")["k.yaml"]}})
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	r := runHubLogo(t, hub, root, "vale", "GITHUB_ACTIONS=true", "GITHUB_STEP_SUMMARY="+summary)
+	if r.code != 3 || !strings.Contains(r.outputs["detail"], "/assets/no%2Fsuch (HTTP 404)") {
+		t.Fatalf("code=%d outputs=%v stderr=%q", r.code, r.outputs, r.stderr)
+	}
+	annotation := ""
+	for _, line := range strings.Split(r.stderr, "\n") {
+		if strings.HasPrefix(line, "::error ") {
+			annotation = line
+		}
+	}
+	if !strings.Contains(annotation, "/assets/no%252Fsuch (HTTP 404)") {
+		t.Fatalf("annotation = %q, want the %% escaped as %%25", annotation)
+	}
+	if b, _ := os.ReadFile(summary); !strings.Contains(string(b), "/assets/no%2Fsuch (HTTP 404)") {
+		t.Fatalf("job summary = %q", b)
+	}
+}
+
+// Nothing from the real environment reaches the script: without a test asking
+// for it, a refusal prints no annotation.
+func TestHubLogo_EnvironmentIsNotInherited(t *testing.T) {
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	t.Setenv("GITHUB_STEP_SUMMARY", summary)
+	hub := newFakeHub(t)
+	hub.logos["junk"] = []byte("this is not an image")
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "junk")["k.yaml"]}})
+	r := runHubLogo(t, hub, root, "vale")
+	if r.code != 3 || strings.Contains(r.stderr, "::error") {
+		t.Fatalf("code=%d stderr=%q, want a refusal with no annotation", r.code, r.stderr)
+	}
+	if _, err := os.Stat(summary); err == nil {
+		t.Fatalf("the script wrote to the inherited GITHUB_STEP_SUMMARY")
+	}
+}
+
+// MAX_LOGO_PIXELS moves the cap, for a PNG and for an SVG alike.
+func TestHubLogo_PixelCapCanBeChanged(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.logos["png"] = pngOfSize(600, 600)
+	hub.logos["svg"] = []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"/>`)
+	root := repoFixture(t, map[string]map[string]string{
+		"png": {"png.yaml": withIcon(hub, "png")["k.yaml"]},
+		"svg": {"svg.yaml": withIcon(hub, "svg")["k.yaml"]},
+	})
+	for kit, rule := range map[string]string{"png": "is a 600x600 PNG; Docker Hub accepts a logo of at most 512x512 pixels", "svg": "is a 600x600 SVG"} {
+		if r := runHubLogo(t, hub, root, kit, "DRY_RUN=true"); r.code != 0 || r.outputs["action"] != "dry-run" {
+			t.Errorf("%s under the default cap: code=%d outputs=%v stderr=%q", kit, r.code, r.outputs, r.stderr)
+		}
+		if r := runHubLogo(t, hub, root, kit, "DRY_RUN=true", "MAX_LOGO_PIXELS=512"); r.code != 3 || !strings.Contains(r.outputs["detail"], rule) {
+			t.Errorf("%s under MAX_LOGO_PIXELS=512: code=%d outputs=%v stderr=%q", kit, r.code, r.outputs, r.stderr)
+		}
+	}
+}
+
+// An SVG the script cannot read a root element from is refused under either
+// policy, with a message. It used to end the script with exit 1 and no output.
+func TestHubLogo_RefusesUnreadableSVG(t *testing.T) {
+	hub := newFakeHub(t)
+	utf16 := []byte{0xff, 0xfe}
+	for _, c := range `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>` {
+		utf16 = append(utf16, byte(c), 0)
+	}
+	assets := map[string][]byte{
+		"uppercase":    []byte(`<SVG viewBox="0 0 10 10"></SVG>`),
+		"cut-short":    []byte(`<svg viewBox="0 0 10 10"`),
+		"cut-value":    []byte(`<svg viewBox="0 0 10 10`),
+		"prefixed":     []byte(`<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>`),
+		"other-name":   []byte(`<svgfoo viewBox="0 0 10 10"/>`),
+		"inline-html":  []byte(`<html><body><svg width="10" height="10"/></body></html>`),
+		"cdata-first":  []byte(`<![CDATA[<svg width="5" height="5">]]><svg viewBox="0 0 10 10"/>`),
+		"open-comment": []byte(`<!-- <svg width="5" height="5"> `),
+		"utf16":        utf16,
+	}
+	want := map[string]string{"utf16": "is an SVG with NUL bytes"}
+	kits := map[string]map[string]string{}
+	for name, b := range assets {
+		hub.logos[name] = b
+		kits[name] = map[string]string{name + ".yaml": withIcon(hub, name)["k.yaml"]}
+		if want[name] == "" {
+			want[name] = "is an SVG without a readable root <svg> element"
+		}
+	}
+	root := repoFixture(t, kits)
+	for kit, rule := range want {
+		if r := runHubLogo(t, hub, root, kit); r.code != 3 || r.outputs["action"] != "refused" || !strings.Contains(r.outputs["detail"], rule) {
+			t.Errorf("%s: code=%d outputs=%v stderr=%q, want exit 3 mentioning %q", kit, r.code, r.outputs, r.stderr, rule)
+		}
+		if r := runHubLogo(t, hub, root, kit, "ON_REFUSAL=warn"); r.code != 0 || r.outputs["action"] != "refused" {
+			t.Errorf("%s/warn: code=%d outputs=%v stderr=%q, want exit 0 and action=refused", kit, r.code, r.outputs, r.stderr)
+		}
+	}
+	if len(hub.uploads) != 0 {
+		t.Fatalf("nothing should have been uploaded, got %v", hub.uploads)
+	}
+}
+
+// A width and a height on the root are read, not only found: each is a plain
+// number of pixels, over 0 and within the cap.
+func TestHubLogo_RefusesSVGSizesItCannotUse(t *testing.T) {
+	hub := newFakeHub(t)
+	svg := func(attrs string) []byte {
+		return []byte(`<svg xmlns="http://www.w3.org/2000/svg" ` + attrs + `><rect width="1" height="1"/></svg>`)
+	}
+	assets := map[string][]byte{
+		"over-cap":  svg(`width="5000" height="5000"`),
+		"percent":   svg(`width="100%" height="100%"`),
+		"words":     svg(`width="" height="abc"`),
+		"unit":      svg(`width="2in" height="2in"`),
+		"zero":      svg(`width="0" height="64"`),
+		"tiny-view": svg(`viewBox="0 0 0.00005 0.00002"`),
+	}
+	want := map[string]string{
+		"over-cap":  "is a 5000x5000 SVG; the width and the height have to be over 0 and at most 1000",
+		"percent":   "has width='100%' and height='100%'; each has to be a plain number of pixels",
+		"words":     "has width='' and height='abc'",
+		"unit":      "has width='2in' and height='2in'",
+		"zero":      "is a 0x64 SVG",
+		"tiny-view": "its viewBox '0 0 0.00005 0.00002' does not give a size",
+	}
+	kits := map[string]map[string]string{}
+	for name, b := range assets {
+		hub.logos[name] = b
+		kits[name] = map[string]string{name + ".yaml": withIcon(hub, name)["k.yaml"]}
+	}
+	root := repoFixture(t, kits)
+	for kit, rule := range want {
+		if r := runHubLogo(t, hub, root, kit); r.code != 3 || r.outputs["action"] != "refused" || !strings.Contains(r.outputs["detail"], rule) {
+			t.Errorf("%s: code=%d outputs=%v stderr=%q, want exit 3 mentioning %q", kit, r.code, r.outputs, r.stderr, rule)
+		}
+	}
+	if len(hub.uploads) != 0 {
+		t.Fatalf("nothing should have been uploaded, got %v", hub.uploads)
+	}
+}
+
+// The root element is the one after the prolog, and its attributes are the
+// ones outside quotes. An <svg> in a comment or a DOCTYPE, or the word "width"
+// inside another attribute's value, does not stand for the root's size: the
+// real root is the one that gets it.
+func TestHubLogo_SVGRootIsTheRealRoot(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.requireSVGSize = true
+	const root10 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>`
+	const sized10 = `<svg width="10" height="10" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>`
+	for name, tc := range map[string]struct{ src, want string }{
+		"sized-comment": {
+			"<?xml version=\"1.0\"?>\n<!-- old: <svg width=\"5\" height=\"5\"> -->\n" + root10,
+			"<?xml version=\"1.0\"?>\n<!-- old: <svg width=\"5\" height=\"5\"> -->\n" + sized10,
+		},
+		"viewbox-comment": {
+			"<!-- old: <svg viewBox=\"0 0 5 5\"> -->\n" + root10,
+			"<!-- old: <svg viewBox=\"0 0 5 5\"> -->\n" + sized10,
+		},
+		"doctype-subset": {
+			"<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n  <!ENTITY old \"<svg width='5' height='5'>\">\n]>\n" + root10,
+			"<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n  <!ENTITY old \"<svg width='5' height='5'>\">\n]>\n" + sized10,
+		},
+		"bom-and-doctype": {
+			"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!DOCTYPE svg>\n" + root10,
+			"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!DOCTYPE svg>\n" + sized10,
+		},
+		"words-in-a-value": {
+			`<svg aria-label="the width = 1 height = 2 > 1" viewBox="0 0 10 10"/>`,
+			`<svg width="10" height="10" aria-label="the width = 1 height = 2 > 1" viewBox="0 0 10 10"/>`,
+		},
+		// A size is written in plain decimals, never as 5e-05.
+		"small-viewbox": {
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.0005 0.25"/>`,
+			`<svg width="0.0005" height="0.25" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.0005 0.25"/>`,
+		},
+	} {
+		hub.logos[name] = []byte(tc.src)
+		root := repoFixture(t, map[string]map[string]string{name: {name + ".yaml": withIcon(hub, name)["k.yaml"]}})
+		r := runHubLogo(t, hub, root, name)
+		if r.code != 0 || r.outputs["action"] != "uploaded" {
+			t.Errorf("%s: code=%d outputs=%v stderr=%s", name, r.code, r.outputs, r.stderr)
+			continue
+		}
+		if got := string(hub.logos["sbx%2F"+name]); got != tc.want {
+			t.Errorf("%s: hub stored\n%q\nwant\n%q", name, got, tc.want)
+		}
+	}
+}
+
+// Hub answering the upload with 413, 415 or 422 judged the image, like a 400.
+// Its reason is `.details.reason`, else `.message`, else the body as sent.
+func TestHubLogo_HubRefusalStatusesAndReasons(t *testing.T) {
+	for _, tc := range []struct {
+		status       int
+		body, reason string
+	}{
+		{http.StatusRequestEntityTooLarge, "", "no"},
+		{http.StatusUnsupportedMediaType, "", "no"},
+		{http.StatusUnprocessableEntity, "", "no"},
+		{http.StatusUnprocessableEntity, `{"details":{"reason":"too odd"},"message":"no"}`, "too odd"},
+		{http.StatusRequestEntityTooLarge, "<html>\nRequest Entity\nToo Large", "<html> Request Entity Too Large"},
+	} {
+		hub := newFakeHub(t)
+		hub.uploadStatus, hub.uploadBody = tc.status, tc.body
+		hub.logos["src-png"] = pngBytes
+		root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "src-png")["k.yaml"]}})
+		want := fmt.Sprintf("Docker Hub refused %s/assets/src-png (HTTP %d): %s", hub.srv.URL, tc.status, tc.reason)
+		r := runHubLogo(t, hub, root, "vale")
+		if r.code != 3 || r.outputs["action"] != "refused" || strings.TrimSpace(r.outputs["detail"]) != want {
+			t.Errorf("%d %q: code=%d outputs=%v stderr=%q, want exit 3 and detail %q", tc.status, tc.body, r.code, r.outputs, r.stderr, want)
+		}
+		r = runHubLogo(t, hub, root, "vale", "ON_REFUSAL=warn")
+		if r.code != 0 || r.outputs["action"] != "refused" || strings.TrimSpace(r.outputs["detail"]) != want {
+			t.Errorf("%d %q warn: code=%d outputs=%v stderr=%q, want exit 0 and detail %q", tc.status, tc.body, r.code, r.outputs, r.stderr, want)
+		}
+	}
+}
+
+// An error message is one line, whatever Hub's body holds: under GitHub Actions
+// a line of it that starts with `::` would be read as a workflow command.
+func TestHubLogo_ErrorBodyCannotStartAWorkflowCommand(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.uploadStatus, hub.uploadBody = http.StatusInternalServerError, "oops\n::warning::injected-from-body"
+	hub.logos["src-png"] = pngBytes
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "src-png")["k.yaml"]}})
+	r := runHubLogo(t, hub, root, "vale", "GITHUB_ACTIONS=true")
+	if r.code != 1 || !strings.Contains(r.stderr, "failed with HTTP 500: oops ::warning::injected-from-body") {
+		t.Fatalf("code=%d stderr=%q", r.code, r.stderr)
+	}
+	for _, line := range strings.Split(r.stderr, "\n") {
+		if strings.HasPrefix(line, "::") {
+			t.Fatalf("Hub's body started a workflow command: %q", line)
+		}
+	}
+}
+
+// A Hub that cannot be reached is named as that, not as "HTTP 000000", at the
+// comparison and at the upload. Both are errors, never refusals.
+func TestHubLogo_UnreachableHubIsNamed(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.logos["src-png"] = pngBytes
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "src-png")["k.yaml"]}})
+
+	// The iconUrl still answers; the Hub API is a port nothing listens on.
+	r := runHubLogo(t, hub, root, "vale", "DRY_RUN=true", "HUB_API=https://127.0.0.1:1")
+	if r.code != 1 || r.outputs["action"] != "" || !strings.Contains(r.stderr, "error: could not reach https://127.0.0.1:1/api/media/repos_logo/v1/sbx%2Fvale") || strings.Contains(r.stderr, "000000") {
+		t.Fatalf("comparison: code=%d outputs=%v stderr=%q", r.code, r.outputs, r.stderr)
+	}
+
+	hub.dropUploads = true
+	r = runHubLogo(t, hub, root, "vale", "ON_REFUSAL=warn")
+	if r.code != 1 || r.outputs["action"] != "" || !strings.Contains(r.stderr, "error: could not reach "+hub.srv.URL+"/api/media/repos_logo/v1/sbx%2Fvale for the upload") || strings.Contains(r.stderr, "000000") {
+		t.Fatalf("upload: code=%d outputs=%v stderr=%q", r.code, r.outputs, r.stderr)
+	}
+}
+
+// A login that answers 200 without a token is an error, and so is a real run
+// with no credentials: exit 2, before anything is sent to Hub.
+func TestHubLogo_LoginWithoutATokenAndMissingCredentials(t *testing.T) {
+	hub := newFakeHub(t)
+	hub.loginBody = `{}`
+	hub.logos["src-png"] = pngBytes
+	root := repoFixture(t, map[string]map[string]string{"vale": {"vale.yaml": withIcon(hub, "src-png")["k.yaml"]}})
+	for _, policy := range []string{"fail", "warn"} {
+		if r := runHubLogo(t, hub, root, "vale", "ON_REFUSAL="+policy); r.code != 1 || r.outputs["action"] != "" || !strings.Contains(r.stderr, "error: Hub login returned no token") {
+			t.Errorf("%s: code=%d outputs=%v stderr=%q, want exit 1", policy, r.code, r.outputs, r.stderr)
+		}
+	}
+	for _, env := range [][]string{{"HUB_USERNAME="}, {"HUB_TOKEN="}} {
+		r := runHubLogo(t, hub, root, "vale", env...)
+		if r.code != 2 || r.outputs["action"] != "" || !strings.Contains(r.stderr, "error: HUB_USERNAME and HUB_TOKEN are required to upload (set DRY_RUN=true to only check)\n") {
+			t.Errorf("%v: code=%d outputs=%v stderr=%q, want exit 2", env, r.code, r.outputs, r.stderr)
+		}
+	}
+	if len(hub.uploads) != 0 {
+		t.Fatalf("nothing should have been uploaded, got %v", hub.uploads)
 	}
 }

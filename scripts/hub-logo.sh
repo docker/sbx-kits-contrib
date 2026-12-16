@@ -14,15 +14,35 @@
 # logos over them: a PNG larger than 1000x1000 ("maximum logo size is
 # 1000x1000") and an SVG whose root element has no `width` and `height`
 # ("invalid svg height"). Both are checked here, before anything is uploaded,
-# so a dry run reports them. One case is repaired instead of refused: an SVG
-# root with a `viewBox` and neither attribute gets `width` and `height` from
-# the viewBox, which changes no drawing. A PNG is never resized.
+# so a dry run reports them. The other local checks are this script's own
+# rules, not Hub's. Passing them does not mean Hub takes the image: Hub can
+# still refuse it at the upload, which a dry run never reaches.
+#
+# One case is repaired instead of refused: an SVG root with a `viewBox` and
+# neither attribute gets `width` and `height` from the viewBox, which changes
+# no drawing. Hub has not been seen to take a repaired SVG yet. A PNG is never
+# resized.
 #
 # A REFUSED logo is its own outcome, apart from an error. The image is at a
 # third-party URL, so it can turn unacceptable with no change in this
-# repository. Refusals are: not PNG or SVG, over a size limit, an SVG without a
-# usable size, an `iconUrl` that answers 404 or 410, and an upload Hub answers
-# with 400, 413, 415 or 422. ON_REFUSAL decides what a refusal does:
+# repository. These are all the refusals. The local ones, checked before
+# logging in, so a dry run reports them:
+#
+#   - the `iconUrl` is not an https:// URL
+#   - the `iconUrl` answers 404 or 410
+#   - the file is empty, or over MAX_LOGO_BYTES
+#   - the file is neither PNG nor SVG by content
+#   - a PNG without an IHDR header, or wider or taller than MAX_LOGO_PIXELS
+#   - an SVG with NUL bytes (UTF-16, or not text)
+#   - an SVG whose root element cannot be read: the first element after the
+#     prolog is not `<svg`, or its tag is cut short or malformed
+#   - an SVG root with `width` and `height` that are not plain pixel numbers
+#     ("64" or "64px"), or are 0, or are over MAX_LOGO_PIXELS
+#   - an SVG root with only one of `width` and `height`, or with neither and
+#     no `viewBox` that gives a width and a height over 0
+#
+# And the one only a real run can meet: Hub answers the upload with 400, 413,
+# 415 or 422. ON_REFUSAL decides what a refusal does:
 #
 #   fail (default)  exit 3. A pull request uses this: the logo is stopped
 #                   before it is merged.
@@ -50,12 +70,16 @@
 #   FORCE                     "true": upload even when the bytes already match
 #   ON_REFUSAL                "fail" (default) or "warn": what a refused logo does
 #   MAX_LOGO_BYTES            size cap (default: 1048576)
-#   MAX_LOGO_PIXELS           width and height cap (default: 1000, Hub's limit)
+#   MAX_LOGO_PIXELS           width and height cap (default: 1000, Hub's limit
+#                             for a PNG; applied to an SVG's size too)
 #   REPO_ROOT                 repository root (default: the parent of this script's directory)
 #
 # Exit codes: 0 synced/unchanged/skipped, or refused under ON_REFUSAL=warn ·
 # 1 transport or Hub error · 2 usage or kit error · 3 the logo was refused.
 set -euo pipefail
+# Bytes, not characters: the logo is read as it was served, in any encoding,
+# and awk writes a decimal point whatever the caller's locale is.
+export LC_ALL=C
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}
@@ -79,7 +103,9 @@ exec 3>&1 1>&2
 # or from Hub cannot start a second key in $GITHUB_OUTPUT.
 emit() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ')" >&3; }
 log() { printf '%s\n' "$*" >&2; }
-die() { log "error: $*"; exit "${2:-1}"; }
+# die <message> [exit code]. Flattened like emit: the message can carry text
+# from Hub, and a line of it starting with `::` would be a workflow command.
+die() { log "error: $(printf '%s' "$1" | tr '\r\n' '  ')"; exit "${2:-1}"; }
 
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
@@ -139,10 +165,19 @@ if [ "$icon" = "$alias_url" ] || [ "$icon" = "${alias_url}?type=logo" ] \
   exit 0
 fi
 source_kind="iconUrl"; source_detail="$icon"
+# The value comes from a descriptor, and the real run has Hub credentials in
+# its environment. Only https is fetched, redirects included, and --url keeps
+# a value starting with `-` from being read as a curl option.
+case "$icon" in
+  https://*) ;;
+  *) refuse "iconUrl '$icon' is not an https:// URL" ;;
+esac
 # A URL that is gone is the logo's fault and will not fix itself; anything else
 # (DNS, a timeout, a 5xx, a rate limit) is transport and may.
+# curl prints 000 itself when it fails, and `|| echo` adds another: keep three.
 code=$(curl --silent --show-error --location --max-time 30 --output "$logo" \
-         --write-out '%{http_code}' "$icon" || echo 000)
+         --proto '=https' --proto-redir '=https' \
+         --write-out '%{http_code}' --url "$icon" || echo 000)
 code=${code: -3}
 case "$code" in
   200) ;;
@@ -172,44 +207,112 @@ if [ "$mime" = image/png ]; then
   # A PNG opens with its IHDR chunk: 4 bytes of length, "IHDR", then the width
   # and the height as big-endian 32-bit integers.
   ihdr=$(head -c 24 "$logo" | od -An -tx1 | tr -d ' \n')
-  [ "${#ihdr}" -eq 48 ] && [ "${ihdr:24:8}" = "49484452" ] \
+  { [ "${#ihdr}" -eq 48 ] && [ "${ihdr:24:8}" = "49484452" ]; } \
     || refuse "$source_detail is a PNG without an IHDR header"
   width=$((16#${ihdr:32:8})); height=$((16#${ihdr:40:8}))
-  [ "$width" -le "$MAX_LOGO_PIXELS" ] && [ "$height" -le "$MAX_LOGO_PIXELS" ] \
+  { [ "$width" -le "$MAX_LOGO_PIXELS" ] && [ "$height" -le "$MAX_LOGO_PIXELS" ]; } \
     || refuse "$source_detail is a ${width}x${height} PNG; Docker Hub accepts a logo of at most ${MAX_LOGO_PIXELS}x${MAX_LOGO_PIXELS} pixels"
   dimensions="${width}x${height}"
 else
-  # The root element only: a nested <svg> or a shape with its own width does
-  # not count. sed reads to the end, so the pipeline cannot die of SIGPIPE.
-  svg_root=$(tr -d '\0' <"$logo" | tr '\n\r\t' '   ' | grep -ao '<svg[^>]*>' | sed -n 1p)
-  [ -n "$svg_root" ] || refuse "$source_detail is an SVG without a readable root <svg> element"
-  root_has() { printf '%s' "$svg_root" | grep -Eq "[[:space:]]$1[[:space:]]*="; }
-  if root_has width && root_has height; then
-    dimensions="width and height set"
-  elif ! root_has width && ! root_has height && root_has viewBox; then
+  # Text only. NUL bytes mean UTF-16 or a file that is not text, and stripping
+  # them would upload something that is neither.
+  [ "$(tr -d '\0' <"$logo" | wc -c | tr -d ' ')" -eq "$size" ] \
+    || refuse "$source_detail is an SVG with NUL bytes (UTF-16, or not text); a UTF-8 file is needed"
+  # The trailing x keeps the file's final newlines through $(...).
+  svg_text=$(cat "$logo"; printf x); svg_text=${svg_text%x}
+
+  # The root element is the first thing after the prolog, so the prolog is
+  # skipped piece by piece: a byte order mark, white space, the XML declaration
+  # and other processing instructions, comments, a DOCTYPE. An `<svg` inside
+  # one of those is not the root, and neither is a nested <svg>.
+  svg_rest=$svg_text
+  [[ "$svg_rest" == $'\xef\xbb\xbf'* ]] && svg_rest=${svg_rest:3}
+  while :; do
+    svg_rest=${svg_rest#"${svg_rest%%[![:space:]]*}"}
+    case "$svg_rest" in
+      '<!--'*'-->'*) svg_rest=${svg_rest#*-->} ;;
+      '<?'*'?>'*)    svg_rest=${svg_rest#*\?>} ;;
+      '<!DOCTYPE'*'>'*)
+        svg_doctype=${svg_rest%%>*}
+        if [[ "$svg_doctype" == *'['* ]]; then
+          # An internal subset holds declarations with their own `>`: the
+          # DOCTYPE ends at its `]>`.
+          [[ "$svg_rest" == *']'* ]] || break
+          svg_rest=${svg_rest#*]}
+          svg_rest=${svg_rest#"${svg_rest%%[![:space:]]*}"}
+          [[ "$svg_rest" == '>'* ]] || break
+          svg_rest=${svg_rest#>}
+        else
+          svg_rest=${svg_rest#*>}
+        fi
+        ;;
+      *) break ;;
+    esac
+  done
+  # `<svg` and then white space, `/` or `>`: `<svg:svg` and `<svgfoo` are other
+  # names, and XML is case-sensitive, so `<SVG` is too.
+  svg_unreadable="$source_detail is an SVG without a readable root <svg> element"
+  case "$svg_rest" in
+    '<svg'[[:space:]/\>]*) ;;
+    *) refuse "$svg_unreadable" ;;
+  esac
+  svg_before=${svg_text:0:$((${#svg_text} - ${#svg_rest}))}
+
+  # The root tag's attributes, one at a time, up to its closing `>`. Reading
+  # them as name="value" pairs is what keeps a word inside another attribute's
+  # value (aria-label="the width = 1") from passing for an attribute.
+  svg_attrs=${svg_rest:4}
+  svg_attr='^([^[:space:]=/>"'\''<]+)[[:space:]]*=[[:space:]]*("([^"]*)"|'\''([^'\'']*)'\'')'
+  has_width=false; has_height=false; has_viewbox=false
+  svg_width=""; svg_height=""; viewbox=""
+  while :; do
+    svg_attrs=${svg_attrs#"${svg_attrs%%[![:space:]]*}"}
+    case "$svg_attrs" in '>'*|'/>'*) break ;; esac
+    [[ "$svg_attrs" =~ $svg_attr ]] || refuse "$svg_unreadable"
+    svg_value="${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+    case "${BASH_REMATCH[1]}" in
+      width)   $has_width   || { has_width=true;   svg_width=$svg_value; } ;;
+      height)  $has_height  || { has_height=true;  svg_height=$svg_value; } ;;
+      viewBox) $has_viewbox || { has_viewbox=true; viewbox=$svg_value; } ;;
+    esac
+    svg_attrs=${svg_attrs:${#BASH_REMATCH[0]}}
+  done
+
+  number='^[0-9]+(\.[0-9]+)?$'
+  if $has_width && $has_height; then
+    # Read, not only found: the size is held to the same cap as a PNG's and as
+    # a size taken from a viewBox. This is the script's rule. Hub has not been
+    # seen to refuse a larger SVG, or one sized in another unit.
+    width=${svg_width%px}; height=${svg_height%px}
+    { [[ "$width" =~ $number ]] && [[ "$height" =~ $number ]]; } \
+      || refuse "$source_detail is an SVG whose root element has width='${svg_width}' and height='${svg_height}'; each has to be a plain number of pixels, like 64 or 64px"
+    awk -v w="$width" -v h="$height" -v max="$MAX_LOGO_PIXELS" \
+      'BEGIN { exit !(w > 0 && h > 0 && w <= max && h <= max) }' \
+      || refuse "$source_detail is a ${width}x${height} SVG; the width and the height have to be over 0 and at most ${MAX_LOGO_PIXELS}"
+    dimensions="width=${width} height=${height}"
+  elif ! $has_width && ! $has_height && $has_viewbox; then
     # The viewBox is "min-x min-y width height", separated by spaces or commas.
     # Its last two numbers become the size, scaled down together when one is
-    # over the cap: the viewBox stays, so the drawing is the same.
-    viewbox=$(printf '%s' "$svg_root" | sed -nE "s/.*[[:space:]]viewBox[[:space:]]*=[[:space:]]*[\"']([^\"']*)[\"'].*/\1/p")
+    # over the cap: the viewBox stays, so the drawing is the same. The size is
+    # written in plain decimals (never 1e-05), and one that rounds to 0 is no size.
     read -r _ _ vb_width vb_height vb_extra <<<"${viewbox//,/ }" || true
-    number='^[0-9]+(\.[0-9]+)?$'
     if [[ "${vb_width:-}" =~ $number ]] && [[ "${vb_height:-}" =~ $number ]] && [ -z "${vb_extra:-}" ]; then
-      svg_size=$(awk -v w="$vb_width" -v h="$vb_height" -v max="$MAX_LOGO_PIXELS" 'BEGIN {
-        if (w <= 0 || h <= 0) exit 1
-        longest = (w > h) ? w : h
-        if (longest > max) { w = w * max / longest; h = h * max / longest }
-        printf "%g %g", w, h
-      }') || svg_size=""
+      svg_size=$(awk -v w="$vb_width" -v h="$vb_height" -v max="$MAX_LOGO_PIXELS" '
+        function plain(n,  s) { s = sprintf("%.4f", n); sub(/0+$/, "", s); sub(/\.$/, "", s); return s }
+        BEGIN {
+          longest = (w > h) ? w : h
+          if (longest > max) { w = w * max / longest; h = h * max / longest }
+          w = plain(w); h = plain(h)
+          if (w == 0 || h == 0) exit 1
+          printf "%s %s", w, h
+        }') || svg_size=""
     else
       svg_size=""
     fi
     [ -n "$svg_size" ] \
       || refuse "$source_detail is an SVG whose root element has no width and height, and its viewBox '${viewbox}' does not give a size; Docker Hub rejects it as an invalid svg height"
     width=${svg_size% *}; height=${svg_size#* }
-    # The trailing x keeps the file's final newlines through $(...).
-    svg_text=$(tr -d '\0' <"$logo"; printf x); svg_text=${svg_text%x}
-    svg_before=${svg_text%%<svg*}
-    printf '%s<svg width="%s" height="%s"%s' "$svg_before" "$width" "$height" "${svg_text:$((${#svg_before} + 4))}" >"$logo"
+    printf '%s<svg width="%s" height="%s"%s' "$svg_before" "$width" "$height" "${svg_rest:4}" >"$logo"
     size=$(wc -c <"$logo" | tr -d ' ')
     dimensions="width=${width} height=${height} added from viewBox '${viewbox}'"
   else
@@ -223,6 +326,7 @@ log "$kit: logo from $source_kind ($source_detail): $mime, ${size} bytes, ${dime
 current="$workdir/current"
 code=$(curl --silent --show-error --location --max-time 30 --output "$current" \
          --write-out '%{http_code}' "$alias_url" || echo 000)
+code=${code: -3}
 case "$code" in
   200)
     if cmp -s "$logo" "$current"; then
@@ -249,7 +353,7 @@ fi
 
 # --- 4. upload ---------------------------------------------------------------
 
-[ -n "${HUB_USERNAME:-}" ] && [ -n "${HUB_TOKEN:-}" ] \
+{ [ -n "${HUB_USERNAME:-}" ] && [ -n "${HUB_TOKEN:-}" ]; } \
   || die "HUB_USERNAME and HUB_TOKEN are required to upload (set DRY_RUN=true to only check)" 2
 
 jwt=$(
@@ -269,6 +373,7 @@ code=$(curl --silent --show-error --max-time 60 --output "$response" --write-out
          --request POST --header "Authorization: JWT $jwt" \
          --header "Content-Type: ${mime}" --data-binary "@${logo}" \
          "$alias_url" || echo 000)
+code=${code: -3}
 case "$code" in
   2*) log "$kit: uploaded (HTTP $code)" ;;
   400|413|415|422)
@@ -277,6 +382,7 @@ case "$code" in
     [ -n "$reason" ] || reason=$(head -c 300 "$response")
     refuse "Docker Hub refused $source_detail (HTTP $code): $reason"
     ;;
+  000) die "could not reach $alias_url for the upload" ;;
   *)  die "upload to $alias_url failed with HTTP $code: $(head -c 300 "$response")" ;;
 esac
 

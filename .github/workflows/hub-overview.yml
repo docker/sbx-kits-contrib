@@ -262,14 +262,27 @@ jobs:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos && 'true' || 'false' }}
           ON_REFUSAL: warn
 
-      # A pull request uploads nothing, but it is the only place a logo can be
+      # A pull request uploads nothing. This step is where a logo can be
       # stopped before the merge: the step above is skipped on it, so an
       # oversized PNG or an SVG without a size used to pass review and then fail
       # this job on every push and every nightly. The dry run downloads the
-      # iconUrl and applies the same checks with no credential, and a refusal
-      # fails the job (ON_REFUSAL defaults to fail) with an error annotation
-      # naming the kit and the rule. Not gated on the repository being
-      # published: the pull request that adds a kit is the one that adds its logo.
+      # iconUrl and applies hub-logo.sh's local checks with no credential, and a
+      # refusal fails the job (ON_REFUSAL defaults to fail) with an error
+      # annotation naming the kit and the rule. Not gated on the repository
+      # being published: the pull request that adds a kit is the one that adds
+      # its logo.
+      #
+      # When it runs. This workflow has no pull_request trigger of its own: on
+      # a pull request it is called by publish-one-kit.yml, once for each kit
+      # build-and-publish-kits.yml builds, after that kit's dry-run build
+      # succeeds. A change to a kit's descriptor builds the kit, so a new or
+      # changed iconUrl is checked. A pull request that changes only
+      # scripts/hub-logo.sh or this file builds no kit, so this step runs for
+      # no kit: scripts/hub_logo_test.go is what covers the script then.
+      #
+      # What it cannot show. Hub is not asked: it judges the image at the
+      # upload, on the default branch only, and can still refuse a logo that
+      # passed here. That is the warning the step above reports.
       - name: Check the kit's logo (pull request)
         id: logo-check
         if: env.DRY_RUN == 'true'
