@@ -9,8 +9,9 @@ name: Sync the Docker Hub overviews of kits
 # Two callers:
 #
 #   * hub-overview.yml, once per wave of at most 10 kits, one wave after
-#     another, so the per-kit steps exist once and a run never creates more
-#     than one wave of these jobs at a time. See WAVES at the top of that file.
+#     another, so the per-kit steps exist once and a run is expected to create
+#     no more than one wave of these jobs at a time. See WAVES at the top of
+#     that file.
 #   * publish-one-kit.yml, with the one kit it has just published, so a
 #     repository that has just received its first push gets a page without
 #     waiting for the next docs edit.

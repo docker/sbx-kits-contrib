@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -19,8 +18,9 @@ import (
 // time on purpose: a test that read them from the script would agree with any
 // value somebody typed there.
 const (
-	waveSize  = 10
-	waveCount = 10
+	waveSize = 10
+	// GitHub allows one matrix 256 jobs, and a wave is one of them.
+	maxWaves = 256
 )
 
 // runKitWaves runs scripts/kit-waves.sh with KITS set to kits and returns
@@ -47,23 +47,43 @@ func runKitWaves(t *testing.T, kits string, env ...string) (string, string, int)
 	return stdout.String(), stderr.String(), code
 }
 
-// parseWaves reads the `wave-<n>=<JSON array>` lines and returns the waves in
-// order. It fails unless the lines are exactly wave-1 .. wave-<waveCount>.
+// parseWaves reads the two lines kit-waves.sh prints, `waves=<JSON array>` and
+// `wave-count=<n>`, and returns the kits of each wave in order. It fails unless
+// `waves` is what a workflow reads it as: an array of {wave, kits} entries
+// numbered from 1, where `kits` is a string that holds a JSON array of one to
+// waveSize names, and `wave-count` is the number of entries.
 func parseWaves(t *testing.T, out string) [][]string {
 	t.Helper()
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != waveCount {
-		t.Fatalf("got %d lines, want %d:\n%s", len(lines), waveCount, out)
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "waves=") || !strings.HasPrefix(lines[1], "wave-count=") {
+		t.Fatalf("want a `waves=` line and then a `wave-count=` line, got:\n%s", out)
 	}
-	waves := make([][]string, 0, waveCount)
-	for i, line := range lines {
-		prefix := fmt.Sprintf("wave-%d=", i+1)
-		if !strings.HasPrefix(line, prefix) {
-			t.Fatalf("line %d = %q, want it to start with %q", i+1, line, prefix)
+	var entries []struct {
+		Wave int    `json:"wave"`
+		Kits string `json:"kits"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(strings.TrimPrefix(lines[0], "waves=")))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&entries); err != nil {
+		t.Fatalf("waves is not a JSON array of {wave, kits}: %q: %v", lines[0], err)
+	}
+	if entries == nil {
+		t.Fatalf("waves is %q, want an array", lines[0])
+	}
+	if want := fmt.Sprintf("wave-count=%d", len(entries)); lines[1] != want {
+		t.Fatalf("got %q for %d waves, want %q", lines[1], len(entries), want)
+	}
+	waves := make([][]string, 0, len(entries))
+	for i, entry := range entries {
+		if entry.Wave != i+1 {
+			t.Fatalf("entry %d is wave %d, want %d", i, entry.Wave, i+1)
 		}
-		wave := []string{}
-		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, prefix)), &wave); err != nil {
-			t.Fatalf("line %d is not a JSON array: %q: %v", i+1, line, err)
+		var wave []string
+		if err := json.Unmarshal([]byte(entry.Kits), &wave); err != nil {
+			t.Fatalf("kits of wave %d is not a JSON array of names: %q: %v", entry.Wave, entry.Kits, err)
+		}
+		if len(wave) == 0 || len(wave) > waveSize {
+			t.Fatalf("wave %d holds %d kits, want 1 to %d", entry.Wave, len(wave), waveSize)
 		}
 		waves = append(waves, wave)
 	}
@@ -75,10 +95,10 @@ func parseWaves(t *testing.T, out string) [][]string {
 func kitNames(n int) []string {
 	names := make([]string, 0, n+3)
 	for i := n; i >= 1; i-- {
-		names = append(names, fmt.Sprintf("kit-%03d", i))
+		names = append(names, fmt.Sprintf("kit-%04d", i))
 	}
 	for i := 1; i <= n && i <= 3; i++ {
-		names = append(names, fmt.Sprintf("kit-%03d", i))
+		names = append(names, fmt.Sprintf("kit-%04d", i))
 	}
 	return names
 }
@@ -97,7 +117,7 @@ func sortedUnique(names []string) []string {
 }
 
 func TestKitWaves(t *testing.T) {
-	for _, n := range []int{0, 1, 10, 11, 85, 100} {
+	for _, n := range []int{0, 1, 10, 11, 85, 101, waveSize * maxWaves} {
 		names := kitNames(n)
 		asJSON, err := json.Marshal(names)
 		if err != nil {
@@ -107,7 +127,7 @@ func TestKitWaves(t *testing.T) {
 			"JSON":  string(asJSON),
 			"plain": strings.Join(names, " \n\t"),
 			// A blank before the first name is not a kit: counted as one, it
-			// would take a place in wave 1 and push the last kit out.
+			// would take a place in wave 1.
 			"plain after blanks": "\n \t" + strings.Join(names, "\n"),
 		}
 		for form, input := range inputs {
@@ -118,6 +138,10 @@ func TestKitWaves(t *testing.T) {
 				}
 				waves := parseWaves(t, stdout)
 				want := sortedUnique(names)
+				// No wave without a kit, and none past the last kit.
+				if wantWaves := (len(want) + waveSize - 1) / waveSize; len(waves) != wantWaves {
+					t.Errorf("%d waves, want %d", len(waves), wantWaves)
+				}
 				got := []string{}
 				for i, wave := range waves {
 					// A wave is full before the next one holds anything.
@@ -138,9 +162,9 @@ func TestKitWaves(t *testing.T) {
 	}
 }
 
-// One kit more than the waves hold is an error, never a silently dropped kit.
-func TestKitWaves_TooManyKits(t *testing.T) {
-	names := kitNames(waveSize*waveCount + 1)
+// One wave more than a matrix holds is an error, never a silently dropped kit.
+func TestKitWaves_TooManyWaves(t *testing.T) {
+	names := kitNames(waveSize*maxWaves + 1)
 	asJSON, err := json.Marshal(names)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +176,7 @@ func TestKitWaves_TooManyKits(t *testing.T) {
 			if code != 1 {
 				t.Fatalf("exit %d, want 1; stderr: %s", code, stderr)
 			}
-			if want := "101 kits do not fit in 10 waves of 10 (100 at most)"; !strings.Contains(stderr, want) {
+			if want := "2561 kits make 257 waves of 10, and one matrix holds 256 at most"; !strings.Contains(stderr, want) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 			}
 			if stdout != "" {
@@ -202,8 +226,9 @@ func TestKitWaves_SortIgnoresTheLocale(t *testing.T) {
 	}
 }
 
-// Compact arrays, one line per wave, so a workflow can pass a wave on as-is.
-// They are added to what $GITHUB_OUTPUT already holds.
+// The exact two lines, so a workflow can read `waves` as a matrix and pass the
+// `kits` of an entry on as-is. They are added to what $GITHUB_OUTPUT already
+// holds.
 func TestKitWaves_GitHubOutput(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "output")
 	const earlier = "earlier=1\n"
@@ -214,9 +239,8 @@ func TestKitWaves_GitHubOutput(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
-	want := "wave-1=[\"claude\",\"goose\"]\nwave-2=[]\n"
-	if !strings.HasPrefix(stdout, want) {
-		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	if want := `waves=[{"wave":1,"kits":"[\"claude\",\"goose\"]"}]` + "\nwave-count=1\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	body, err := os.ReadFile(output)
 	if err != nil {
@@ -224,6 +248,22 @@ func TestKitWaves_GitHubOutput(t *testing.T) {
 	}
 	if string(body) != earlier+stdout {
 		t.Errorf("GITHUB_OUTPUT = %q, want what it held and then stdout: %q", body, earlier+stdout)
+	}
+}
+
+// No kit is no wave: an empty array, which a workflow must not turn into a
+// matrix, and the count it checks first.
+func TestKitWaves_NoKit(t *testing.T) {
+	for _, input := range []string{"", " \n\t", "[]"} {
+		t.Run(fmt.Sprintf("%q", input), func(t *testing.T) {
+			stdout, stderr, code := runKitWaves(t, input)
+			if code != 0 {
+				t.Fatalf("exit %d, stderr: %s", code, stderr)
+			}
+			if want := "waves=[]\nwave-count=0\n"; stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+		})
 	}
 }
 
@@ -242,15 +282,15 @@ func TestKitWaves_RejectsJSONThatIsNotAListOfNames(t *testing.T) {
 }
 
 // A jq that fails while the waves are built fails the script. It must not
-// print `wave-N=` with no value: a workflow reads that as a wave that holds
-// kits, and the wave's job then fails on it instead of being skipped.
+// print `waves=` with no value next to a `wave-count` that says there are
+// waves: the lane's job would then fail on a matrix it cannot read.
 func TestKitWaves_FailsWhenJqFails(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "jq"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	output := filepath.Join(t.TempDir(), "output")
-	// A plain list, so the first jq the script runs is the one that builds a wave.
+	// A plain list, so the first jq the script runs is the one that builds the waves.
 	stdout, stderr, code := runKitWaves(t, "goose claude", "GITHUB_OUTPUT="+output, "PATH="+dir+":"+os.Getenv("PATH"))
 	if code == 0 {
 		t.Fatalf("exit 0 although jq failed; stdout: %s stderr: %s", stdout, stderr)
@@ -263,100 +303,60 @@ func TestKitWaves_FailsWhenJqFails(t *testing.T) {
 	}
 }
 
-// YAML cannot loop, so tck.yml spells out one job per wave and lane. A wave
-// the slicer fills and no job reads would leave its kits untested with every
-// check green, so the two counts have to agree. A wave that does not need the
-// one before it would run side by side with it, so the chain is checked too:
-// each wave needs the wave before it in its lane, the first wave of a nightly
-// lane needs the last wave of both gating lanes, and every e2e wave needs the
-// one job that prepares sbx for its lane.
-func TestKitWaves_TckWorkflowReadsEveryWave(t *testing.T) {
-	script, err := os.ReadFile("kit-waves.sh")
-	if err != nil {
-		t.Fatal(err)
+// Every lane is one job: a matrix over the waves that calls the reusable
+// workflow holding the per-kit jobs. `max-parallel: 1` is what makes the waves
+// run one at a time, and `fail-fast: false` what lets the waves after a failed
+// kit run. A lane that lost either would still be green. So would a nightly
+// lane that no longer needed both gating lanes: it would run next to them, and
+// the run would be four lanes wide instead of two.
+func TestKitWaves_EveryLaneRunsOneWaveAtATime(t *testing.T) {
+	lanes := []struct {
+		workflow string // file in .github/workflows
+		job      string // the lane's job
+		name     string // its legs are <name>-<wave>
+		outputs  string // where the slicer's `waves` and `wave-count` are read from
+		needs    string // the jobs it waits for
+	}{
+		{"tck.yml", "conformance-waves", "conformance", "needs.detect-changes.outputs.", "detect-changes"},
+		{"tck.yml", "e2e-rc", "e2e-rc", "needs.detect-changes.outputs.", "detect-changes, prepare-sbx-rc"},
+		{"tck.yml", "e2e-nightly-classic", "e2e-nightly-classic", "needs.detect-changes.outputs.", "detect-changes, conformance-waves, e2e-rc, prepare-sbx-nightly"},
+		{"tck.yml", "e2e-nightly-runtime", "e2e-nightly-runtime", "needs.detect-changes.outputs.", "detect-changes, conformance-waves, e2e-rc, prepare-sbx-nightly"},
+		{"build-and-publish-kits.yml", "kit-on-shell", "kit-on-shell", "needs.detect-changes.outputs.on-shell-", "detect-changes, verify-versions, shell"},
+		{"build-and-publish-kits.yml", "kit", "kit", "needs.detect-changes.outputs.", "detect-changes, verify-versions"},
+		{"hub-overview.yml", "overview", "overview", "needs.resolve.outputs.", "resolve"},
 	}
-	m := regexp.MustCompile(`(?m)^WAVE_COUNT=(\d+)$`).FindSubmatch(script)
-	if m == nil {
-		t.Fatal("kit-waves.sh sets no WAVE_COUNT")
-	}
-	count, err := strconv.Atoi(string(m[1]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count != waveCount {
-		t.Fatalf("kit-waves.sh has WAVE_COUNT=%d and this test expects %d; change both", count, waveCount)
-	}
-	body, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "tck.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	workflow := string(body)
-	lanes := []string{"conformance", "e2e-rc", "e2e-nightly-classic", "e2e-nightly-runtime"}
-	afterGating := fmt.Sprintf("conformance-%d, e2e-rc-%d", count, count)
-	for i := 1; i <= count; i++ {
-		output := fmt.Sprintf("wave-%d: ${{ steps.waves.outputs.wave-%d }}\n", i, i)
-		if !strings.Contains(workflow, output) {
-			t.Errorf("detect-changes does not publish %q", strings.TrimSpace(output))
-		}
-		for _, lane := range lanes {
-			job := regexp.MustCompile(fmt.Sprintf(`(?m)^  %s-%d:\n(?:    .*\n)*?      kits: \$\{\{ needs\.detect-changes\.outputs\.wave-%d \}\}\n`, regexp.QuoteMeta(lane), i, i))
-			if !job.MatchString(workflow) {
-				t.Errorf("no job %s-%d that passes on wave-%d", lane, i, i)
-			}
-			needs := "detect-changes"
-			switch {
-			case i > 1:
-				needs += fmt.Sprintf(", %s-%d", lane, i-1)
-			case strings.HasPrefix(lane, "e2e-nightly-"):
-				needs += ", " + afterGating
-			}
-			// Every e2e wave also needs the job that prepares sbx for its
-			// lane once.
-			switch {
-			case lane == "e2e-rc":
-				needs += ", prepare-sbx-rc"
-			case strings.HasPrefix(lane, "e2e-nightly-"):
-				needs += ", prepare-sbx-nightly"
-			}
-			if want := fmt.Sprintf("  %s-%d:\n    needs: [%s]\n", lane, i, needs); !strings.Contains(workflow, want) {
-				t.Errorf("job %s-%d does not have `needs: [%s]`", lane, i, needs)
-			}
-		}
-	}
-	if extra := fmt.Sprintf("wave-%d", count+1); strings.Contains(workflow, extra) {
-		t.Errorf("tck.yml reads %s, which kit-waves.sh never prints", extra)
-	}
-}
-
-// GitHub refuses a workflow file whose tree of reusable-workflow calls is over
-// its limit, and then no job of that file runs on any event. Its documentation
-// puts the limit at 50 "unique" reusable workflows, but the total a refusal
-// reports ("too many workflows are referenced, total: N, limit: M") has been
-// the number of calls where one file was called more than once. Counted that
-// way a file called from ten wave jobs counts ten times, and so does every
-// call it makes itself. Each wave is one call per lane, so this is what stops
-// WAVE_COUNT, or one more lane, or one more level of nesting.
-func TestKitWaves_WorkflowsStayUnderTheReusableWorkflowLimit(t *testing.T) {
-	const limit = 50
 	dir := filepath.Join("..", ".github", "workflows")
-	// A job that calls a reusable workflow: `uses:` at the indentation of a
-	// job's keys. A step's `uses:` sits deeper and names an action.
-	call := regexp.MustCompile(`(?m)^    uses: \./\.github/workflows/(\S+)$`)
-	var calls func(file string, depth int) int
-	calls = func(file string, depth int) int {
-		if depth > 10 {
-			t.Fatalf("%s is nested more than 10 levels deep", file)
-		}
-		body, err := os.ReadFile(filepath.Join(dir, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := 0
-		for _, m := range call.FindAllStringSubmatch(string(body), -1) {
-			n += 1 + calls(m[1], depth+1)
-		}
-		return n
+	listed := map[string][]string{}
+	for _, l := range lanes {
+		listed[l.workflow] = append(listed[l.workflow], l.job)
+		t.Run(l.workflow+" "+l.job, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join(dir, l.workflow))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The job, from its key to the next line that is not part of it.
+			block := regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(l.job) + `:\n(?:    .*\n|\n)*`).FindString(string(body))
+			if block == "" {
+				t.Fatalf("no job %s", l.job)
+			}
+			for _, want := range []string{
+				"    needs: [" + l.needs + "]\n",
+				"    strategy:\n      fail-fast: false\n      max-parallel: 1\n      matrix:\n        include: ${{ fromJson(" + l.outputs + "waves) }}\n",
+				// A matrix over no wave is an error, so the job is skipped then.
+				l.outputs + "wave-count != '0'",
+				"    name: " + l.name + "-${{ matrix.wave }}\n",
+				"      kits: ${{ matrix.kits }}\n",
+			} {
+				if !strings.Contains(block, want) {
+					t.Errorf("job %s has no %q", l.job, strings.TrimSpace(want))
+				}
+			}
+		})
 	}
+
+	// A job that turns a list of waves into a matrix, however it spells it,
+	// and is not listed above is a lane nobody checked.
+	reader := regexp.MustCompile(`(?m)^  ([A-Za-z0-9_-]+):\n(?:    .*\n|\n)*?    .*(?i:fromjson)\([^)]*waves\).*\n`)
 	files, err := filepath.Glob(filepath.Join(dir, "*.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -365,11 +365,19 @@ func TestKitWaves_WorkflowsStayUnderTheReusableWorkflowLimit(t *testing.T) {
 		t.Fatalf("no workflow in %s", dir)
 	}
 	for _, file := range files {
-		name := filepath.Base(file)
-		n := calls(name, 0)
-		t.Logf("%s: %d calls of reusable workflows", name, n)
-		if n > limit {
-			t.Errorf("%s makes %d calls of reusable workflows, nested ones included; GitHub refuses a file over %d", name, n, limit)
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var jobs []string
+		for _, m := range reader.FindAllStringSubmatch(string(body), -1) {
+			jobs = append(jobs, m[1])
+		}
+		want := listed[filepath.Base(file)]
+		sort.Strings(jobs)
+		sort.Strings(want)
+		if !reflect.DeepEqual(jobs, want) {
+			t.Errorf("%s: the jobs with a matrix over waves are %v, and this test lists %v", filepath.Base(file), jobs, want)
 		}
 	}
 }

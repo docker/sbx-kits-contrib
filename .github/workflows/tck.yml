@@ -27,23 +27,27 @@ name: Kit TCK
 # WAVES
 #
 # detect-changes sorts the kits to test and cuts them into waves of at most 10
-# (scripts/kit-waves.sh). Each lane then has one job per wave, `conformance-1`
-# to `conformance-10` and so on, and wave N+1 `needs` wave N. GitHub creates a
-# job that sits behind `needs` only when the needed job has ended, so a lane
-# never has more than one wave of per-kit jobs in existence, and none of them
-# is created and then held. One matrix over the whole list with a cap on how
-# many run at once did the opposite: it created a job per kit up front and held
-# all but the cap, and a held job counts as waiting from the start of the run.
+# (scripts/kit-waves.sh). Each lane is ONE job: a matrix with one leg per wave,
+# where a leg calls the lane's reusable workflow and that workflow holds the
+# per-kit jobs. `max-parallel: 1` runs the legs one at a time, and
+# `fail-fast: false` lets the waves after a failed kit run. The legs are named
+# after their wave, `conformance-1`, `conformance-2` and so on.
 #
-# A wave runs whatever the wave before it did (`!cancelled()`): a failed kit
-# does not stop the kits after it, and a wave with no kit is skipped. The size
-# of a wave and the number of waves are set in scripts/kit-waves.sh and nowhere
-# else. The jobs are spelt out once per wave because YAML cannot loop.
+# What this relies on, and what the first run has to confirm: a leg calls a
+# workflow and needs no runner of its own, so GitHub is expected to create the
+# per-kit jobs of a wave only when that wave's call starts. Then no per-kit job
+# is created and held. A cap on a matrix of per-kit jobs did the opposite: it
+# created a job per kit up front and held all but the cap, and a held job
+# counts as waiting from the start of the run.
 #
-# The price of the chain: GitHub re-runs a job together with every job that
-# needs it. "Re-run failed jobs" after a kit failed in wave 3 therefore runs
-# waves 4 and later of that lane again too, and in a scheduled or manual run
-# the nightly lanes behind them.
+# How to check it, on a run over more than 10 kits: list the run's jobs
+# (`gh api --paginate repos/<owner>/<repo>/actions/runs/<run id>/jobs`) and
+# compare `created_at` with `started_at` on the per-kit jobs of wave 2 and
+# later. Seconds apart is the expectation. If `created_at` is close to the
+# start of the run instead, the jobs were held, and this design has to change.
+#
+# The size of a wave is set in scripts/kit-waves.sh and nowhere else. A matrix
+# holds 256 legs at most, so the script fails past 256 waves.
 #
 # WHAT RUNS WHEN
 #
@@ -102,16 +106,10 @@ jobs:
   detect-changes:
     runs-on: ubuntu-latest
     outputs:
-      wave-1: ${{ steps.waves.outputs.wave-1 }}
-      wave-2: ${{ steps.waves.outputs.wave-2 }}
-      wave-3: ${{ steps.waves.outputs.wave-3 }}
-      wave-4: ${{ steps.waves.outputs.wave-4 }}
-      wave-5: ${{ steps.waves.outputs.wave-5 }}
-      wave-6: ${{ steps.waves.outputs.wave-6 }}
-      wave-7: ${{ steps.waves.outputs.wave-7 }}
-      wave-8: ${{ steps.waves.outputs.wave-8 }}
-      wave-9: ${{ steps.waves.outputs.wave-9 }}
-      wave-10: ${{ steps.waves.outputs.wave-10 }}
+      # The kits to test, cut into waves: the matrix every lane below runs
+      # over, and how many waves it holds (0 when there is no kit to test).
+      waves: ${{ steps.waves.outputs.waves }}
+      wave-count: ${{ steps.waves.outputs.wave-count }}
       tck-changed: ${{ steps.filter.outputs.tck }}
       spec-changed: ${{ steps.filter.outputs.spec }}
       scripts-changed: ${{ steps.filter.outputs.scripts }}
@@ -284,108 +282,45 @@ jobs:
           KITS: ${{ inputs.kits }}
         run: ./scripts/sweep-kits.sh
 
-      # Cuts the list into `wave-1` .. `wave-10`, at most 10 kits each. An
-      # empty wave is `[]`. See WAVES at the top.
+      # Cuts the list into waves of at most 10 kits: `waves`, one matrix entry
+      # per wave, and `wave-count`. See WAVES at the top.
       - name: Slice the kits into waves
         id: waves
         env:
           KITS: ${{ steps.sweep.outputs.kits || steps.collect.outputs.kits }}
         run: ./scripts/kit-waves.sh
 
-  # THE CONFORMANCE LANE, one call of conformance.yml per wave.
+  # THE CONFORMANCE LANE: one leg per wave, each a call of conformance.yml.
   #
-  # Every wave job in this file has the same five parts, and only the wave
-  # number changes from one to the next:
+  # Every lane job in this file has the same parts:
   #
-  #   needs   detect-changes, for the wave's kits, and the wave before it in
-  #           the same lane, which is what makes the waves run one at a time.
-  #   if      `!cancelled()`, so a failed or skipped wave does not stop this
-  #           one; detect-changes succeeded, so there is a kit list at all; and
-  #           this wave holds a kit (an empty one is `[]`, and a matrix over
-  #           no kit is an error, not a no-op).
-  #   uses    the lane's reusable workflow, where the per-kit job lives.
-  #   with    the wave's kits.
-  #   secrets only where the lane signs in somewhere.
-
-  conformance-1:
+  #   needs    detect-changes, for the waves.
+  #   if       `!cancelled()`, so that what a needed job did is judged here by
+  #            hand; detect-changes succeeded, so there is a kit list at all;
+  #            and there is a wave (a matrix over no wave is an error, not a
+  #            no-op).
+  #   strategy one leg per wave, one at a time, and a failed wave does not
+  #            stop the ones after it. See WAVES at the top.
+  #   name     the lane and the wave, so the check of a kit reads
+  #            `conformance-3 / test-kit (goose)`.
+  #   uses     the lane's reusable workflow, where the per-kit job lives.
+  #   with     the wave's kits.
+  #   secrets  only where the lane signs in somewhere.
+  #
+  # The job is `conformance-waves` because `conformance` is the gate below.
+  conformance-waves:
     needs: [detect-changes]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' }}
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-count != '0' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: conformance-${{ matrix.wave }}
     uses: ./.github/workflows/conformance.yml
     secrets: inherit
     with:
-      kits: ${{ needs.detect-changes.outputs.wave-1 }}
-
-  conformance-2:
-    needs: [detect-changes, conformance-1]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-2 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-2 }}
-
-  conformance-3:
-    needs: [detect-changes, conformance-2]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-3 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-3 }}
-
-  conformance-4:
-    needs: [detect-changes, conformance-3]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-4 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-4 }}
-
-  conformance-5:
-    needs: [detect-changes, conformance-4]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-5 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-5 }}
-
-  conformance-6:
-    needs: [detect-changes, conformance-5]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-6 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-6 }}
-
-  conformance-7:
-    needs: [detect-changes, conformance-6]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-7 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-7 }}
-
-  conformance-8:
-    needs: [detect-changes, conformance-7]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-8 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-8 }}
-
-  conformance-9:
-    needs: [detect-changes, conformance-8]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-9 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-9 }}
-
-  conformance-10:
-    needs: [detect-changes, conformance-9]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-10 != '[]' }}
-    uses: ./.github/workflows/conformance.yml
-    secrets: inherit
-    with:
-      kits: ${{ needs.detect-changes.outputs.wave-10 }}
+      kits: ${{ matrix.kits }}
 
   # Stable gate for branch protection and the merge queue. Configure the repo's
   # required status check to be `conformance`, not the per-kit jobs
@@ -398,18 +333,7 @@ jobs:
   # no kit list, every wave is skipped, and "nothing was tested" must not read
   # as a pass.
   conformance:
-    needs:
-      - detect-changes
-      - conformance-1
-      - conformance-2
-      - conformance-3
-      - conformance-4
-      - conformance-5
-      - conformance-6
-      - conformance-7
-      - conformance-8
-      - conformance-9
-      - conformance-10
+    needs: [detect-changes, conformance-waves]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -499,130 +423,28 @@ jobs:
   prepare-sbx-rc:
     needs: [detect-changes]
     if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' &&
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/prepare-sbx.yml
     with:
       channel: rc
     secrets: inherit
 
-  e2e-rc-1:
+  e2e-rc:
     needs: [detect-changes, prepare-sbx-rc]
     if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' &&
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: e2e-rc-${{ matrix.wave }}
     uses: ./.github/workflows/e2e.yml
     with:
       sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-1 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-2:
-    needs: [detect-changes, e2e-rc-1, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-2 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-2 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-3:
-    needs: [detect-changes, e2e-rc-2, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-3 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-3 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-4:
-    needs: [detect-changes, e2e-rc-3, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-4 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-4 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-5:
-    needs: [detect-changes, e2e-rc-4, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-5 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-5 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-6:
-    needs: [detect-changes, e2e-rc-5, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-6 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-6 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-7:
-    needs: [detect-changes, e2e-rc-6, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-7 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-7 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-8:
-    needs: [detect-changes, e2e-rc-7, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-8 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-8 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-9:
-    needs: [detect-changes, e2e-rc-8, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-9 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-9 }}
-      channel: rc
-    secrets: inherit
-
-  e2e-rc-10:
-    needs: [detect-changes, e2e-rc-9, prepare-sbx-rc]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-10 != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-10 }}
+      kits: ${{ matrix.kits }}
       channel: rc
     secrets: inherit
 
@@ -635,19 +457,7 @@ jobs:
   # pending. detect-changes is among its needs for the reason given on
   # `conformance`.
   e2e:
-    needs:
-      - detect-changes
-      - prepare-sbx-rc
-      - e2e-rc-1
-      - e2e-rc-2
-      - e2e-rc-3
-      - e2e-rc-4
-      - e2e-rc-5
-      - e2e-rc-6
-      - e2e-rc-7
-      - e2e-rc-8
-      - e2e-rc-9
-      - e2e-rc-10
+    needs: [detect-changes, prepare-sbx-rc, e2e-rc]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -663,282 +473,63 @@ jobs:
   # THE NIGHTLY LANES. Scheduled and manual runs only: a pull request, a merge
   # group and a push run the two gating lanes and nothing else.
   #
-  # Their first wave needs the LAST wave of both gating lanes, so the nightly
-  # lanes start when the gating lanes are done, whatever their result, and a
-  # run is never wider than two lanes. From there each lane walks the same
-  # waves on its own: classic pins the classic backend, as the nightly leg
-  # always did, and runtime turns the Runtime backend on and proves it is on
-  # (e2e.yml has both steps). A kit the Runtime backend refuses is red in that
-  # lane. That is accepted for now: the lane gates nothing.
+  # They need both gating lanes, so they start when those are done, whatever
+  # their result, and a run is never wider than two lanes. Each of the two then
+  # walks the same waves on its own: classic pins the classic backend, as the
+  # nightly leg always did, and runtime turns the Runtime backend on and proves
+  # it is on (e2e.yml has both steps). A kit the Runtime backend refuses is red
+  # in that lane. That is accepted for now: the lane gates nothing.
+  #
+  # The price of that `needs`: GitHub re-runs a job together with the jobs that
+  # need it. So on a scheduled or manual run, re-running a failed kit of a
+  # gating lane runs both nightly lanes again, every kit of them.
 
-  # sbx for the nightly lane, resolved and downloaded once. Every wave below gets
-  # this one artifact.
+  # sbx for the nightly lanes, resolved and downloaded once. Every wave of both
+  # gets this one artifact.
   prepare-sbx-nightly:
-    needs: [detect-changes, conformance-10, e2e-rc-10]
+    needs: [detect-changes, conformance-waves, e2e-rc]
     if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' &&
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     uses: ./.github/workflows/prepare-sbx.yml
     with:
       channel: nightly
     secrets: inherit
 
-  e2e-nightly-classic-1:
-    needs: [detect-changes, conformance-10, e2e-rc-10, prepare-sbx-nightly]
+  e2e-nightly-classic:
+    needs: [detect-changes, conformance-waves, e2e-rc, prepare-sbx-nightly]
     if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' &&
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: e2e-nightly-classic-${{ matrix.wave }}
     uses: ./.github/workflows/e2e.yml
     with:
       sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-1 }}
+      kits: ${{ matrix.kits }}
       channel: nightly
       backend: classic
     secrets: inherit
 
-  e2e-nightly-classic-2:
-    needs: [detect-changes, e2e-nightly-classic-1, prepare-sbx-nightly]
+  e2e-nightly-runtime:
+    needs: [detect-changes, conformance-waves, e2e-rc, prepare-sbx-nightly]
     if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-2 != '[]' &&
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: e2e-nightly-runtime-${{ matrix.wave }}
     uses: ./.github/workflows/e2e.yml
     with:
       sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-2 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-3:
-    needs: [detect-changes, e2e-nightly-classic-2, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-3 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-3 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-4:
-    needs: [detect-changes, e2e-nightly-classic-3, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-4 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-4 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-5:
-    needs: [detect-changes, e2e-nightly-classic-4, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-5 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-5 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-6:
-    needs: [detect-changes, e2e-nightly-classic-5, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-6 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-6 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-7:
-    needs: [detect-changes, e2e-nightly-classic-6, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-7 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-7 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-8:
-    needs: [detect-changes, e2e-nightly-classic-7, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-8 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-8 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-9:
-    needs: [detect-changes, e2e-nightly-classic-8, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-9 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-9 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-classic-10:
-    needs: [detect-changes, e2e-nightly-classic-9, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-10 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-10 }}
-      channel: nightly
-      backend: classic
-    secrets: inherit
-
-  e2e-nightly-runtime-1:
-    needs: [detect-changes, conformance-10, e2e-rc-10, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-1 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-2:
-    needs: [detect-changes, e2e-nightly-runtime-1, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-2 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-2 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-3:
-    needs: [detect-changes, e2e-nightly-runtime-2, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-3 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-3 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-4:
-    needs: [detect-changes, e2e-nightly-runtime-3, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-4 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-4 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-5:
-    needs: [detect-changes, e2e-nightly-runtime-4, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-5 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-5 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-6:
-    needs: [detect-changes, e2e-nightly-runtime-5, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-6 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-6 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-7:
-    needs: [detect-changes, e2e-nightly-runtime-6, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-7 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-7 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-8:
-    needs: [detect-changes, e2e-nightly-runtime-7, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-8 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-8 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-9:
-    needs: [detect-changes, e2e-nightly-runtime-8, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-9 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-9 }}
-      channel: nightly
-      backend: runtime
-    secrets: inherit
-
-  e2e-nightly-runtime-10:
-    needs: [detect-changes, e2e-nightly-runtime-9, prepare-sbx-nightly]
-    if: >-
-      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-10 != '[]' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
-      kits: ${{ needs.detect-changes.outputs.wave-10 }}
+      kits: ${{ matrix.kits }}
       channel: nightly
       backend: runtime
     secrets: inherit
@@ -950,17 +541,7 @@ jobs:
   # glance, per backend. They always exit 0: reporting the state must never
   # fail a run.
   e2e-nightly-classic-report:
-    needs:
-      - e2e-nightly-classic-1
-      - e2e-nightly-classic-2
-      - e2e-nightly-classic-3
-      - e2e-nightly-classic-4
-      - e2e-nightly-classic-5
-      - e2e-nightly-classic-6
-      - e2e-nightly-classic-7
-      - e2e-nightly-classic-8
-      - e2e-nightly-classic-9
-      - e2e-nightly-classic-10
+    needs: [e2e-nightly-classic]
     if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
@@ -971,21 +552,10 @@ jobs:
             || contains(needs.*.result, 'failure') && 'failed in at least one wave'
             || contains(needs.*.result, 'success') && 'passed'
             || 'was skipped (no kits to test)' }}
-          WAVES: ${{ join(needs.*.result, ' ') }}
-        run: echo "sbx **nightly** e2e on the classic backend ${STATE}. Informational, it gates nothing (waves ${WAVES})." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "sbx **nightly** e2e on the classic backend ${STATE}. Informational, it gates nothing." | tee -a "$GITHUB_STEP_SUMMARY"
 
   e2e-nightly-runtime-report:
-    needs:
-      - e2e-nightly-runtime-1
-      - e2e-nightly-runtime-2
-      - e2e-nightly-runtime-3
-      - e2e-nightly-runtime-4
-      - e2e-nightly-runtime-5
-      - e2e-nightly-runtime-6
-      - e2e-nightly-runtime-7
-      - e2e-nightly-runtime-8
-      - e2e-nightly-runtime-9
-      - e2e-nightly-runtime-10
+    needs: [e2e-nightly-runtime]
     if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
@@ -996,5 +566,4 @@ jobs:
             || contains(needs.*.result, 'failure') && 'failed in at least one wave'
             || contains(needs.*.result, 'success') && 'passed'
             || 'was skipped (no kits to test)' }}
-          WAVES: ${{ join(needs.*.result, ' ') }}
-        run: echo "sbx **nightly** e2e on the Runtime backend ${STATE}. Informational, it gates nothing (waves ${WAVES})." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "sbx **nightly** e2e on the Runtime backend ${STATE}. Informational, it gates nothing." | tee -a "$GITHUB_STEP_SUMMARY"

@@ -6,10 +6,10 @@ name: Publish one kit
 # this as a two-job matrix (publish → overview) in the caller would make every
 # kit's overview wait for every kit's build — and because `needs` is evaluated
 # per JOB rather than per leg, a single failing build would skip the overview
-# sync for every kit. build-and-publish-kits.yml calls this once per kit of a
-# wave (it runs one wave of at most 10 kits after another), and each
-# invocation is its own job graph: the kits of a wave run end to end in
-# parallel and fail independently.
+# sync for every kit. publish-kits.yml calls this once per kit of a wave
+# (build-and-publish-kits.yml runs one wave of at most 10 kits after another),
+# and each invocation is its own job graph: the kits of a wave run end to end
+# in parallel and fail independently.
 #
 # A v3 kit is one image built from one descriptor, so publishing is one buildx
 # invocation. The frontend named on the descriptor's first line validates the
@@ -195,9 +195,8 @@ jobs:
   # waiting for the next docs edit. The docs trigger in hub-overview.yml remains
   # the primary one — the page tracks the default branch, not this run.
   #
-  # Calls the sync itself, hub-overview-kits.yml, with this one kit, and not
-  # hub-overview.yml: that one spells out a job per wave, and every kit would
-  # carry nine skipped wave jobs.
+  # Calls the sync itself, hub-overview-kits.yml, with this one kit.
+  # hub-overview.yml is the docs trigger, and it syncs every kit.
   overview:
     needs: publish
     # `!cancelled()` overrides GitHub's implicit `&& success()`, and the

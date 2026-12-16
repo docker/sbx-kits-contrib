@@ -35,19 +35,17 @@ name: Sync Docker Hub overviews
 # WAVES
 #
 # `resolve` sorts the kits and cuts them into waves of at most 10
-# (scripts/kit-waves.sh). There is one job per wave, `overview-1` to
-# `overview-10`, and wave N+1 `needs` wave N. GitHub creates a job that sits
-# behind `needs` only when the needed job has ended, so a run never has more
-# than one wave of per-kit jobs in existence, and none of them is created and
-# then held. A wave runs whatever the wave before it did (`!cancelled()`): a
-# failed kit does not stop the kits after it, and a wave with no kit is
-# skipped. The size of a wave and the number of waves are set in
-# scripts/kit-waves.sh and nowhere else. The jobs are spelt out once per wave
-# because YAML cannot loop; the per-kit job is in hub-overview-kits.yml.
+# (scripts/kit-waves.sh). `overview` is ONE job: a matrix with one leg per
+# wave, `overview-1`, `overview-2` and so on, where a leg calls
+# hub-overview-kits.yml and that workflow holds the per-kit job.
+# `max-parallel: 1` runs the legs one at a time, and `fail-fast: false` lets
+# the waves after a failed kit run.
 #
-# The price of the chain: GitHub re-runs a job together with every job that
-# needs it, so "Re-run failed jobs" after a kit failed in wave 3 syncs the
-# kits of waves 4 and later again too.
+# A leg calls a workflow and needs no runner of its own, so the per-kit jobs
+# of a wave are expected to be created only when that wave's call starts, and
+# none of them is created and then held. WAVES at the top of tck.yml says why
+# that matters and how to check it on a run. The size of a wave is set in
+# scripts/kit-waves.sh and nowhere else.
 
 on:
   push:
@@ -86,16 +84,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      wave-1: ${{ steps.waves.outputs.wave-1 }}
-      wave-2: ${{ steps.waves.outputs.wave-2 }}
-      wave-3: ${{ steps.waves.outputs.wave-3 }}
-      wave-4: ${{ steps.waves.outputs.wave-4 }}
-      wave-5: ${{ steps.waves.outputs.wave-5 }}
-      wave-6: ${{ steps.waves.outputs.wave-6 }}
-      wave-7: ${{ steps.waves.outputs.wave-7 }}
-      wave-8: ${{ steps.waves.outputs.wave-8 }}
-      wave-9: ${{ steps.waves.outputs.wave-9 }}
-      wave-10: ${{ steps.waves.outputs.wave-10 }}
+      # The kits to sync, cut into waves: the matrix `overview` runs over, and
+      # how many waves it holds (0 when there is no kit).
+      waves: ${{ steps.waves.outputs.waves }}
+      wave-count: ${{ steps.waves.outputs.wave-count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -111,114 +103,39 @@ jobs:
           echo "list=${list}" >> "$GITHUB_OUTPUT"
           echo "Syncing overviews for: ${list}"
 
-      # Cuts the list into `wave-1` .. `wave-10`, at most 10 kits each. An
-      # empty wave is `[]`. See WAVES at the top.
+      # Cuts the list into waves of at most 10 kits: `waves`, one matrix entry
+      # per wave, and `wave-count`. See WAVES at the top.
       - name: Slice the kits into waves
         id: waves
         env:
           KITS: ${{ steps.kits.outputs.list }}
         run: ./scripts/kit-waves.sh
 
-  # One call of hub-overview-kits.yml per wave. Every wave job has the same
-  # five parts, and only the wave number changes from one to the next:
+  # One leg per wave, each a call of hub-overview-kits.yml:
   #
-  #   needs   resolve, for the wave's kits, and the wave before it, which is
-  #           what makes the waves run one at a time.
-  #   if      `!cancelled()`, so a failed or skipped wave does not stop this
-  #           one; resolve succeeded, so there is a kit list at all; and this
-  #           wave holds a kit (an empty one is `[]`, and a matrix over no kit
-  #           is an error, not a no-op).
-  #   uses    hub-overview-kits.yml, where the credential gate and the per-kit
-  #           job live.
-  #   with    the wave's kits, and the manual run's `force-logos`.
-  #   secrets the Hub credential of the sync.
-
-  overview-1:
+  #   needs    resolve, for the waves.
+  #   if       `!cancelled()`, so that what resolve did is judged here by hand;
+  #            it succeeded, so there is a kit list at all; and there is a wave
+  #            (a matrix over no wave is an error, not a no-op).
+  #   strategy one leg per wave, one at a time, and a failed wave does not
+  #            stop the ones after it. See WAVES at the top.
+  #   name     the wave, so the check of a kit reads
+  #            `overview-3 / overview (goose)`.
+  #   uses     hub-overview-kits.yml, where the credential gate and the per-kit
+  #            job live.
+  #   with     the wave's kits, and the manual run's `force-logos`.
+  #   secrets  the Hub credential of the sync.
+  overview:
     needs: [resolve]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-1 != '[]' }}
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-count != '0' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.resolve.outputs.waves) }}
+    name: overview-${{ matrix.wave }}
     uses: ./.github/workflows/hub-overview-kits.yml
     with:
-      kits: ${{ needs.resolve.outputs.wave-1 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-2:
-    needs: [resolve, overview-1]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-2 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-2 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-3:
-    needs: [resolve, overview-2]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-3 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-3 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-4:
-    needs: [resolve, overview-3]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-4 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-4 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-5:
-    needs: [resolve, overview-4]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-5 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-5 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-6:
-    needs: [resolve, overview-5]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-6 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-6 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-7:
-    needs: [resolve, overview-6]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-7 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-7 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-8:
-    needs: [resolve, overview-7]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-8 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-8 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-9:
-    needs: [resolve, overview-8]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-9 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-9 }}
-      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
-    secrets: inherit
-
-  overview-10:
-    needs: [resolve, overview-9]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-10 != '[]' }}
-    uses: ./.github/workflows/hub-overview-kits.yml
-    with:
-      kits: ${{ needs.resolve.outputs.wave-10 }}
+      kits: ${{ matrix.kits }}
       force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
     secrets: inherit

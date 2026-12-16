@@ -191,39 +191,44 @@ usage error and 1 when discovery refuses the root. Tests run with
 
 Sorts a list of kits (`LC_ALL=C`), drops duplicates, and cuts it into waves of
 at most 10: wave 1 is the first 10 kits, wave 2 the next 10, and so on. It
-always prints 10 lines, `wave-1=` to `wave-10=`, each a compact JSON array, and
-a wave with no kit is `[]`. The lines also go to `$GITHUB_OUTPUT` when that is
-set.
+prints two lines, which also go to `$GITHUB_OUTPUT` when that is set:
+
+```console
+$ KITS='goose claude' scripts/kit-waves.sh
+waves=[{"wave":1,"kits":"[\"claude\",\"goose\"]"}]
+wave-count=1
+```
+
+`waves` is a JSON array with one entry per wave that holds a kit, made to be
+the `include` of a matrix. `kits` in an entry is a JSON array written as a
+string, so a workflow passes it on as it is to an input that takes a JSON array
+of kits. `wave-count` is the number of entries. No kit is `waves=[]` and
+`wave-count=0`.
 
 ```bash
 KITS='["goose","claude"]' scripts/kit-waves.sh       # a JSON array
 KITS="$(scripts/discover-kits.sh)" scripts/kit-waves.sh   # or names split by whitespace
 ```
 
-`tck.yml` runs it in `detect-changes` and then has one job per wave in each
-lane, where wave N+1 `needs` wave N. GitHub creates a job that sits behind
-`needs` only when the needed job has ended, so a lane never holds more than 10
-per-kit jobs and none of them is created and then left waiting. A single matrix
-over every kit creates all its jobs at once, and a cap on how many run only
-holds them.
+`tck.yml` runs it in `detect-changes`. Each lane is then one job: a matrix
+over `waves` with `max-parallel: 1`, where a leg calls the reusable workflow
+that holds the per-kit jobs. A leg calls a workflow and needs no runner of its
+own, so the per-kit jobs of a wave are expected to be created only when that
+wave's call starts, and a lane then never holds more than 10 of them. A single
+matrix over every kit creates all its jobs at once, and a cap on how many run
+only holds them. The comment at the top of `tck.yml` says how to check the
+expectation on a run. A matrix over no entry is an error, so a lane job checks
+`wave-count` before it reads `waves`.
 
-The wave size and the number of waves are the two constants at the top of the
-script, and they are set nowhere else. More than 100 kits is exit 1, with a
-message that says what to raise, and prints no wave: a kit must never be
-dropped in silence. Exit 2 is a `KITS` that starts with `[` but is not one JSON
-array of names. The workflows spell out one job per wave, because YAML cannot
-loop, so after raising `WAVE_COUNT` add the jobs; `kit_waves_test.go` fails
-until `tck.yml` reads every wave the script prints.
+The wave size is the one setting, `WAVE_SIZE` at the top of the script. GitHub
+allows one matrix 256 jobs, so more than 256 waves (2,560 kits at a size of 10)
+is exit 1, with a message that says to raise `WAVE_SIZE`, and prints nothing: a
+kit must never be dropped in silence. Exit 2 is a `KITS` that starts with `[`
+but is not one JSON array of names.
 
 `build-and-publish-kits.yml` and `hub-overview.yml` cut their kit lists with it
-the same way, and `publish_waves_test.go` holds their wave jobs to the same
-count.
-
-`WAVE_COUNT` stops at 12. GitHub allows a workflow file 50 calls of reusable
-workflows, nested ones included, and every wave is one call per lane (two in
-the publish lanes, where the called workflow calls the Hub page sync).
-`kit_waves_test.go` counts them for every workflow and fails over 50. Past 120
-kits, raise `WAVE_SIZE`, which makes every wave that much wider.
+the same way. `kit_waves_test.go` tests the output and checks that every lane
+job of the three workflows runs its waves one at a time.
 
 ## `sweep-kits.sh`: the kits a full sweep tests
 
