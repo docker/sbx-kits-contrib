@@ -6,9 +6,10 @@ name: Publish one kit
 # this as a two-job matrix (publish → overview) in the caller would make every
 # kit's overview wait for every kit's build — and because `needs` is evaluated
 # per JOB rather than per leg, a single failing build would skip the overview
-# sync for every kit. Called once per kit from build-and-publish-kits.yml, each
-# invocation is its own job graph: kits run end to end in parallel and fail
-# independently.
+# sync for every kit. build-and-publish-kits.yml calls this once per kit of a
+# wave (it runs one wave of at most 10 kits after another), and each
+# invocation is its own job graph: the kits of a wave run end to end in
+# parallel and fail independently.
 #
 # A v3 kit is one image built from one descriptor, so publishing is one buildx
 # invocation. The frontend named on the descriptor's first line validates the
@@ -184,6 +185,10 @@ jobs:
   # Gives a repository that has just received its first push a Hub page without
   # waiting for the next docs edit. The docs trigger in hub-overview.yml remains
   # the primary one — the page tracks the default branch, not this run.
+  #
+  # Calls the sync itself, hub-overview-kits.yml, with this one kit, and not
+  # hub-overview.yml: that one spells out a job per wave, and every kit would
+  # carry nine skipped wave jobs.
   overview:
     needs: publish
     # `!cancelled()` overrides GitHub's implicit `&& success()`, and the
@@ -194,7 +199,7 @@ jobs:
     if: "!cancelled() && needs.publish.result == 'success'"
     permissions:
       contents: read
-    uses: ./.github/workflows/hub-overview.yml
+    uses: ./.github/workflows/hub-overview-kits.yml
     secrets: inherit
     with:
-      kit: ${{ inputs.kit }}
+      kits: '["${{ inputs.kit }}"]'

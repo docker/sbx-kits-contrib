@@ -111,7 +111,7 @@ of them cannot be published and fails loudly rather than being tagged with an
 invented number.
 
 `--all` exits non-zero if any kit is unresolvable, which is how
-`build-and-publish-kits.yml` gates the whole matrix on it.
+`build-and-publish-kits.yml` gates every kit's publish on it.
 
 ## `publish-kit.sh` — build and push a kit
 
@@ -187,6 +187,59 @@ usage error and 1 when discovery refuses the root. Tests run with
 `go test ./scripts/...`, against fixtures in
 `scripts/testdata/kit-dependents/`.
 
+## `kit-waves.sh`: cut a kit list into waves
+
+Sorts a list of kits (`LC_ALL=C`), drops duplicates, and cuts it into waves of
+at most 10: wave 1 is the first 10 kits, wave 2 the next 10, and so on. It
+always prints 10 lines, `wave-1=` to `wave-10=`, each a compact JSON array, and
+a wave with no kit is `[]`. The lines also go to `$GITHUB_OUTPUT` when that is
+set.
+
+```bash
+KITS='["goose","claude"]' scripts/kit-waves.sh       # a JSON array
+KITS="$(scripts/discover-kits.sh)" scripts/kit-waves.sh   # or names split by whitespace
+```
+
+`tck.yml` runs it in `detect-changes` and then has one job per wave in each
+lane, where wave N+1 `needs` wave N. GitHub creates a job that sits behind
+`needs` only when the needed job has ended, so a lane never holds more than 10
+per-kit jobs and none of them is created and then left waiting. A single matrix
+over every kit creates all its jobs at once, and a cap on how many run only
+holds them.
+
+The wave size and the number of waves are the two constants at the top of the
+script, and they are set nowhere else. More than 100 kits is exit 1, with a
+message that says what to raise, and prints no wave: a kit must never be
+dropped in silence. Exit 2 is a `KITS` that starts with `[` but is not one JSON
+array of names. The workflows spell out one job per wave, because YAML cannot
+loop, so after raising `WAVE_COUNT` add the jobs; `kit_waves_test.go` fails
+until `tck.yml` reads every wave the script prints.
+
+`build-and-publish-kits.yml` and `hub-overview.yml` cut their kit lists with it
+the same way, and `publish_waves_test.go` holds their wave jobs to the same
+count.
+
+`WAVE_COUNT` stops at 12. GitHub allows a workflow file 50 calls of reusable
+workflows, nested ones included, and every wave is one call per lane (two in
+the publish lanes, where the called workflow calls the Hub page sync).
+`kit_waves_test.go` counts them for every workflow and fails over 50. Past 120
+kits, raise `WAVE_SIZE`, which makes every wave that much wider.
+
+## `sweep-kits.sh`: the kits a full sweep tests
+
+Prints `kits=<JSON array>` for a run that tests kits whether or not they
+changed: the scheduled run of `tck.yml`, and a manual one.
+
+```bash
+scripts/sweep-kits.sh                       # every kit
+KITS='goose, claude' scripts/sweep-kits.sh  # only these
+```
+
+With no `KITS` it is every kit `discover-kits.sh` lists. Otherwise the names,
+separated by whitespace or commas, each have to be a discovered kit. A name
+that is not one is exit 1 and names it, because the list of a manual run is
+typed by hand. `KIT_ROOT` overrides the directory scanned.
+
 ## `install-sbx.sh` — install the sbx CLI
 
 ```bash
@@ -229,6 +282,22 @@ assumed. A blocked request fails the run unless the host is listed in the kit's
 open). A mixin is composed onto a resolved base automatically. Needs an `sbx`
 that understands v3 kits — see `install-sbx.sh` above — and Docker Hub
 credentials for the scoped daemon.
+
+## `sbx-runtime-backend.sh`: turn the Runtime backend on, and prove it
+
+```bash
+scripts/sbx-runtime-backend.sh
+```
+
+Runs `sbx settings set feature.runtime-backend true`, then `sbx daemon
+restart`, then `sbx diagnose --format json`, all scoped to `APP_NAME` as in
+`test-kit-e2e.sh`. The diagnosis has to say `backend: runtime` on its stdout,
+in any letter case, with or without the quotes JSON puts around the key and the
+value, with `backend` as the whole key and `runtime` as the whole value.
+Otherwise the script prints what the diagnosis said and fails with "backend not
+proven": a build can accept the setting and still start the classic backend,
+and results from it must not be reported as Runtime results. `e2e.yml` runs it
+for `backend: runtime`, after the Docker Hub sign-in.
 
 ## `hub-repo-ready.sh` — does a Hub repository hold anything?
 

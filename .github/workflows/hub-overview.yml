@@ -3,9 +3,10 @@ name: Sync Docker Hub overviews
 # Pushes each published kit's Hub repository page: the overview (from the kit's
 # README) and the short description (from the kit's descriptor).
 #
-# Triggered by DOCUMENTATION changes, not by publishing — and also called by
-# build-and-publish-kits.yml after a publish, so a repository that has just received its
-# first push gets a page without waiting for the next docs edit.
+# Triggered by DOCUMENTATION changes, not by publishing. The sync itself is in
+# hub-overview-kits.yml, which publish-one-kit.yml also calls after a publish,
+# so a repository that has just received its first push gets a page without
+# waiting for the next docs edit.
 #
 # Why the docs trigger is the primary one: the Hub page is the only user-facing
 # documentation for these repositories, and a README edit is exactly the change
@@ -30,6 +31,23 @@ name: Sync Docker Hub overviews
 # what they pulled. In v3 the descriptor rides in the image's own manifest
 # annotation and the layers are the content, so there is one artifact and one
 # page, and the second repository has no publisher to keep it current.
+#
+# WAVES
+#
+# `resolve` sorts the kits and cuts them into waves of at most 10
+# (scripts/kit-waves.sh). There is one job per wave, `overview-1` to
+# `overview-10`, and wave N+1 `needs` wave N. GitHub creates a job that sits
+# behind `needs` only when the needed job has ended, so a run never has more
+# than one wave of per-kit jobs in existence, and none of them is created and
+# then held. A wave runs whatever the wave before it did (`!cancelled()`): a
+# failed kit does not stop the kits after it, and a wave with no kit is
+# skipped. The size of a wave and the number of waves are set in
+# scripts/kit-waves.sh and nowhere else. The jobs are spelt out once per wave
+# because YAML cannot loop; the per-kit job is in hub-overview-kits.yml.
+#
+# The price of the chain: GitHub re-runs a job together with every job that
+# needs it, so "Re-run failed jobs" after a kit failed in wave 3 syncs the
+# kits of waves 4 and later again too.
 
 on:
   push:
@@ -38,17 +56,19 @@ on:
       - "*/README.md"
       - "*/*.yaml"
       - ".github/workflows/hub-overview.yml"
+      - ".github/workflows/hub-overview-kits.yml"
       - "scripts/hub-logo.sh"
       - "scripts/hub-repo-ready.sh"
       - "scripts/kit-meta.sh"
-  # A pull request that changes the logo script or this workflow builds no kit,
-  # so build-and-publish-kits.yml does not call this workflow for it. This
-  # trigger does: every kit's logo goes through the changed check, as a dry
-  # run. No Hub credential is read on this path (see DRY_RUN below).
+  # A pull request that changes the logo script or these workflows builds no
+  # kit, so publish-one-kit.yml does not run the sync for it. This trigger
+  # does: every kit's logo goes through the changed check, as a dry run. No
+  # Hub credential is read on this path (see DRY_RUN in hub-overview-kits.yml).
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/hub-overview.yml"
+      - ".github/workflows/hub-overview-kits.yml"
       - "scripts/hub-logo.sh"
   workflow_dispatch:
     inputs:
@@ -56,25 +76,9 @@ on:
         description: Re-upload every logo even when Hub already serves the same bytes.
         type: boolean
         default: false
-  workflow_call:
-    inputs:
-      kit:
-        description: |
-          Sync only this kit. Used by build-and-publish-kits.yml after publishing it; the
-          docs trigger leaves it empty and syncs every discovered kit.
-        type: string
-        default: ""
 
 permissions:
   contents: read
-
-env:
-  # A pull request validates and reports, but never writes: the Hub page is
-  # production metadata for the default branch, and an unmerged branch has no
-  # business overwriting it. Checked here rather than in each caller so every
-  # entry point inherits it — build-and-publish-kits.yml calls this workflow on PRs too, where
-  # the publish itself is already a dry run.
-  DRY_RUN: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   resolve:
@@ -82,10 +86,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      kits: ${{ steps.kits.outputs.list }}
-      # Whichever gate ran. Exactly one does: they are mutually exclusive on
-      # DRY_RUN, and the pull-request one never touches a credential.
-      ready: ${{ steps.gate.outputs.ready || steps.gate-pr.outputs.ready }}
+      wave-1: ${{ steps.waves.outputs.wave-1 }}
+      wave-2: ${{ steps.waves.outputs.wave-2 }}
+      wave-3: ${{ steps.waves.outputs.wave-3 }}
+      wave-4: ${{ steps.waves.outputs.wave-4 }}
+      wave-5: ${{ steps.waves.outputs.wave-5 }}
+      wave-6: ${{ steps.waves.outputs.wave-6 }}
+      wave-7: ${{ steps.waves.outputs.wave-7 }}
+      wave-8: ${{ steps.waves.outputs.wave-8 }}
+      wave-9: ${{ steps.waves.outputs.wave-9 }}
+      wave-10: ${{ steps.waves.outputs.wave-10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -93,245 +103,122 @@ jobs:
         id: kits
         # Same discovery as publishing: a directory holding a descriptor named
         # after itself (<kit>/<kit>.yaml) is a candidate. A kit with no Hub repository yet is not an error — the
-        # "Is the kit artifact's repository published?" step below skips it
+        # "Is the kit artifact's repository published?" step of the sync skips it
         # gracefully, the same way it skips one waiting on its first publish.
         run: |
           set -euo pipefail
-          if [ -n "${ONE_KIT}" ]; then
-            list=$(printf '%s' "${ONE_KIT}" | jq -R . | jq -sc .)
-          else
-            list=$(scripts/discover-kits.sh | jq -R . | jq -sc .)
-          fi
+          list=$(scripts/discover-kits.sh | jq -R . | jq -sc .)
           echo "list=${list}" >> "$GITHUB_OUTPUT"
           echo "Syncing overviews for: ${list}"
+
+      # Cuts the list into `wave-1` .. `wave-10`, at most 10 kits each. An
+      # empty wave is `[]`. See WAVES at the top.
+      - name: Slice the kits into waves
+        id: waves
         env:
-          ONE_KIT: ${{ inputs.kit }}
+          KITS: ${{ steps.kits.outputs.list }}
+        run: ./scripts/kit-waves.sh
 
-      # Two gates, mutually exclusive, so the credential is NEVER referenced on
-      # the pull-request path.
-      #
-      # Guarding only the write was not enough. `secrets.*` in a step's `env:`
-      # is materialised into that step's environment when the step runs, and a
-      # same-repository pull request both receives secrets and supplies the
-      # workflow code — so a PR could edit this step to print the token, with
-      # DRY_RUN faithfully skipping a write that was never the point. The fix is
-      # not to reference the secret at all when DRY_RUN is set.
-      #
-      # Raised by @ilopezluna in review.
-      - name: Validation only (pull request)
-        id: gate-pr
-        if: env.DRY_RUN == 'true'
-        run: |
-          set -euo pipefail
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-          echo "::notice::Pull request — overviews are validated, never written, and no Hub credential is read."
+  # One call of hub-overview-kits.yml per wave. Every wave job has the same
+  # five parts, and only the wave number changes from one to the next:
+  #
+  #   needs   resolve, for the wave's kits, and the wave before it, which is
+  #           what makes the waves run one at a time.
+  #   if      `!cancelled()`, so a failed or skipped wave does not stop this
+  #           one; resolve succeeded, so there is a kit list at all; and this
+  #           wave holds a kit (an empty one is `[]`, and a matrix over no kit
+  #           is an error, not a no-op).
+  #   uses    hub-overview-kits.yml, where the credential gate and the per-kit
+  #           job live.
+  #   with    the wave's kits, and the manual run's `force-logos`.
+  #   secrets the Hub credential of the sync.
 
-      - name: Check the credentials are available
-        id: gate
-        if: env.DRY_RUN != 'true'
-        # A notice and a skip rather than a failure, so a repository without
-        # these secrets is not red over optional infrastructure.
-        run: |
-          set -euo pipefail
-          if [ -n "${TOKEN}" ] && [ -n "${USERNAME}" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::DOCKERPUBLICBOT_DELETE_PAT / DOCKERPUBLICBOT_USERNAME are not set — Hub overviews are not being synced."
-          fi
-        env:
-          TOKEN: ${{ secrets.DOCKERPUBLICBOT_DELETE_PAT }}
-          USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
+  overview-1:
+    needs: [resolve]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-1 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-1 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-  overview:
-    needs: resolve
-    if: needs.resolve.outputs.ready == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        kit: ${{ fromJson(needs.resolve.outputs.kits) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  overview-2:
+    needs: [resolve, overview-1]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-2 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-2 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      - name: Read Hub metadata
-        id: meta
-        run: ./scripts/kit-meta.sh "${{ matrix.kit }}" >> "$GITHUB_OUTPUT"
-        env:
-          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE || 'sbx' }}
+  overview-3:
+    needs: [resolve, overview-2]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-3 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-3 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      # This has to precede the unauthenticated readiness probe below: Hub
-      # reports a private repository as 404 to anonymous callers. The dedicated
-      # privacy endpoint is the only visibility API; PATCHing `is_private` on
-      # the repository resource returns success but leaves the value unchanged.
-      - name: Ensure the kit repository is public
-        if: env.DRY_RUN != 'true'
-        env:
-          HUB_USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
-          HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_DELETE_PAT }}
-          HUB_REPOSITORY: ${{ steps.meta.outputs.kit-repository }}
-        run: |
-          set -euo pipefail
-          jwt=$(
-            jq -cn --arg username "$HUB_USERNAME" --arg password "$HUB_TOKEN" \
-              '{username: $username, password: $password}' |
-              curl --fail --silent --show-error \
-                --header 'Content-Type: application/json' \
-                --data-binary @- \
-                https://hub.docker.com/v2/users/login/ |
-              jq -er .token
-          )
-          namespace=${HUB_REPOSITORY%%/*}
-          repository=${HUB_REPOSITORY#*/}
-          base="https://hub.docker.com/v2/namespaces/${namespace}/repositories/${repository}"
-          status=$(
-            curl --silent --show-error \
-              --output /dev/null \
-              --write-out '%{http_code}' \
-              --request POST \
-              --header "Authorization: JWT $jwt" \
-              --header 'Content-Type: application/json' \
-              --data '{"is_private":false}' \
-              "${base}/privacy"
-          )
-          case "$status" in
-            200)
-              # No -e: jq -e exits 1 when the value is false, which is the
-              # answer we want here.
-              private=$(
-                curl --fail --silent --show-error \
-                  --header "Authorization: JWT $jwt" \
-                  "$base" |
-                  jq -r .is_private
-              )
-              [ "$private" = false ] || {
-                echo "::error::${HUB_REPOSITORY} remains private"
-                exit 1
-              }
-              ;;
-            404)
-              echo "::notice::${HUB_REPOSITORY} has not been published yet"
-              ;;
-            *)
-              echo "::error::Hub privacy update failed for ${HUB_REPOSITORY} (HTTP ${status})"
-              exit 1
-              ;;
-          esac
+  overview-4:
+    needs: [resolve, overview-3]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-4 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-4 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      # Hub renders an overview only for a repository that has something in it,
-      # and PATCHing one that does not exist fails. Both are skips, not errors:
-      # a kit can legitimately be waiting on its first publish. A transport
-      # failure is NOT a skip — the script exits non-zero for that.
-      - name: Is the kit artifact's repository published?
-        id: kit-repo
-        run: ./scripts/hub-repo-ready.sh "${{ steps.meta.outputs.kit-repository }}" >> "$GITHUB_OUTPUT"
+  overview-5:
+    needs: [resolve, overview-4]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-5 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-5 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      - name: Sync the kit artifact's overview
-        if: steps.kit-repo.outputs.ready == 'true' && env.DRY_RUN != 'true'
-        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
-        with:
-          username: ${{ env.HUB_USERNAME }}
-          password: ${{ env.HUB_TOKEN }}
-          repository: ${{ steps.meta.outputs.kit-repository }}
-          readme-filepath: ./${{ matrix.kit }}/README.md
-          short-description: ${{ steps.meta.outputs.short-description }}
-          # Kit READMEs link to siblings with relative paths (../PUBLISHING.md),
-          # which resolve to nothing on Hub.
-          enable-url-completion: true
-        env:
-          # Secrets reach the step through env rather than inline in `with:`, so
-          # every place a credential enters a step is one greppable block. The
-          # `if:` above is what keeps it off the pull-request path; this is the
-          # habit that keeps it correct if the step ever becomes a `run:`, where
-          # inline interpolation would put the value into shell source.
-          HUB_USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
-          HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_DELETE_PAT }}
+  overview-6:
+    needs: [resolve, overview-5]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-6 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-6 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      # The logo, from the descriptor's iconUrl, mirrored to the Hub
-      # repository; idempotent against what Hub already serves. Logo files are
-      # not kept in this repository (third-party trademarks). See scripts/hub-logo.sh.
-      #
-      # ON_REFUSAL=warn: a logo that cannot be used (Hub answers 400 for it, it
-      # is over a limit, its URL is gone) is a warning annotation and a line in
-      # the job summary, and the job stays green. By this step the overview is
-      # synced, the image is at a third-party URL that can change with no commit
-      # here, and a red leg on every push and every nightly hides the failures
-      # that need someone. The pull-request step below is where a bad logo
-      # fails. Everything that is not the logo's fault still fails this step: a
-      # login Hub refuses, a 401/403/5xx at the upload, a download that times out.
-      - name: Sync the kit's logo
-        id: logo
-        if: steps.kit-repo.outputs.ready == 'true' && env.DRY_RUN != 'true'
-        run: ./scripts/hub-logo.sh "${{ matrix.kit }}" >> "$GITHUB_OUTPUT"
-        env:
-          HUB_USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
-          HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_DELETE_PAT }}
-          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE || 'sbx' }}
-          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos && 'true' || 'false' }}
-          ON_REFUSAL: warn
+  overview-7:
+    needs: [resolve, overview-6]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-7 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-7 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      # A pull request uploads nothing. This step is where a logo can be
-      # stopped before the merge: the step above is skipped on it, so an
-      # oversized PNG or an SVG without a size used to pass review and then fail
-      # this job on every push and every nightly. The dry run downloads the
-      # iconUrl and applies hub-logo.sh's local checks with no credential, and a
-      # refusal fails the job (ON_REFUSAL defaults to fail) with an error
-      # annotation naming the kit and the rule. Not gated on the repository
-      # being published: the pull request that adds a kit is the one that adds
-      # its logo. An SVG is read with python3, which the runner image
-      # has.
-      #
-      # When it runs. On a pull request this workflow is called by
-      # publish-one-kit.yml, once for each kit build-and-publish-kits.yml
-      # builds, after that kit's dry-run build succeeds. A change to a kit's
-      # descriptor builds the kit, so a new or changed iconUrl is checked. A
-      # pull request that changes scripts/hub-logo.sh or this file builds no
-      # kit for that change: the pull_request trigger at the top runs this
-      # step for every kit then.
-      #
-      # What it cannot show. Hub is not asked: it judges the image at the
-      # upload, on the default branch only, and can still refuse a logo that
-      # passed here. That is the warning the step above reports.
-      - name: Check the kit's logo (pull request)
-        id: logo-check
-        if: env.DRY_RUN == 'true'
-        run: ./scripts/hub-logo.sh "${{ matrix.kit }}" >> "$GITHUB_OUTPUT"
-        env:
-          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE || 'sbx' }}
+  overview-8:
+    needs: [resolve, overview-7]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-8 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-8 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      # v2 synced a SECOND Hub page here, for the base image a kit built and
-      # owned: `<kit>-image` took `<kit>/README.image.md`, gated on the kit
-      # having both a Dockerfile and that README, because most kits boot from a
-      # shared template or a third-party image they must not describe. v3 has
-      # no second repository to describe — the descriptor rides in the kit
-      # image's own manifest annotation — so the gate, its two guards and the
-      # sync step are gone rather than left to skip silently.
+  overview-9:
+    needs: [resolve, overview-8]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-9 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-9 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit
 
-      - name: Report what happened
-        # Silence would read as "synced". A skipped page is a page still showing
-        # whatever it showed before, which is worth saying out loud.
-        #
-        # The logo step's outputs arrive through env, not inline: `detail` can
-        # carry a URL from a descriptor or Hub's own words, and neither belongs
-        # in shell source.
-        env:
-          KIT_REPOSITORY: ${{ steps.meta.outputs.kit-repository }}
-          KIT_REPOSITORY_READY: ${{ steps.kit-repo.outputs.ready }}
-          LOGO_ACTION: ${{ steps.logo.outputs.action || steps.logo-check.outputs.action }}
-          LOGO_DETAIL: ${{ steps.logo.outputs.detail || steps.logo-check.outputs.detail }}
-        run: |
-          set -euo pipefail
-          if [ "${DRY_RUN}" = "true" ]; then
-            echo "::notice::Pull request — overviews validated, nothing written."
-          fi
-          [ "${KIT_REPOSITORY_READY}" = "true" ] ||
-            echo "::notice::${KIT_REPOSITORY} has nothing published — overview not synced."
-          case "${LOGO_ACTION}" in
-            uploaded)  echo "::notice::${KIT_REPOSITORY} logo uploaded from ${LOGO_DETAIL}" ;;
-            unchanged) echo "logo unchanged (${LOGO_DETAIL})" ;;
-            dry-run)   echo "logo validated, not uploaded (${LOGO_DETAIL})" ;;
-            skipped)   echo "::notice::${KIT_REPOSITORY} logo not synced: ${LOGO_DETAIL}" ;;
-            # hub-logo.sh has already written the warning and the summary line.
-            refused)   echo "logo refused, see the warning on this job (${LOGO_DETAIL})" ;;
-          esac
+  overview-10:
+    needs: [resolve, overview-9]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.wave-10 != '[]' }}
+    uses: ./.github/workflows/hub-overview-kits.yml
+    with:
+      kits: ${{ needs.resolve.outputs.wave-10 }}
+      force-logos: ${{ github.event_name == 'workflow_dispatch' && inputs.force-logos }}
+    secrets: inherit

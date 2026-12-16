@@ -62,6 +62,32 @@ name: Build and publish kits
 # Shared coordinates (registry, namespace, rolling tag, platforms) come from
 # repository/organisation variables with documented fallbacks, so retargeting is
 # a settings change rather than a workflow edit.
+#
+# WAVES
+#
+# detect-changes sorts each of its two lists (the kits built on the base, and
+# every other kit) and cuts it into waves of at most 10 (scripts/kit-waves.sh).
+# Each list is a lane with one job per wave, `kit-on-shell-1` to
+# `kit-on-shell-10` and `kit-1` to `kit-10`, and wave N+1 `needs` wave N.
+# GitHub creates a job that sits behind `needs` only when the needed job has
+# ended, so a lane never has more than one wave of kits in existence, and none
+# of their jobs is created and then held. One matrix over the whole list with a
+# cap on how many run at once did the opposite: it created a job per kit up
+# front and held all but the cap, and a held job counts as waiting from the
+# start of the run.
+#
+# A wave runs whatever the wave before it did (`!cancelled()`): a failed kit
+# does not stop the kits after it, and a wave with no kit is skipped. A wave
+# is also the most kits of a lane that sign in to Docker Hub at the same
+# moment, which Hub throttles when dozens do it within a minute from one
+# account. The size of a wave and the number of waves are set in
+# scripts/kit-waves.sh and nowhere else. The jobs are spelt out once per wave
+# because YAML cannot loop.
+#
+# The price of the chain: GitHub re-runs a job together with every job that
+# needs it. "Re-run failed jobs" after a kit failed in wave 3 therefore builds
+# and publishes the kits of waves 4 and later again too, and on a scheduled run
+# that is without the layer cache.
 
 on:
   push:
@@ -125,11 +151,29 @@ jobs:
     outputs:
       # Whether the `shell` base builds this run.
       build-shell: ${{ steps.collect.outputs.build-shell }}
-      # Kits to rebuild for this event that build on the base.
-      kits-on-shell: ${{ steps.collect.outputs.kits-on-shell }}
-      # Every other kit to rebuild. They do not need the base, so a base
-      # failure does not skip them.
-      kits: ${{ steps.collect.outputs.kits }}
+      # Kits to rebuild for this event that build on the base, in waves.
+      on-shell-wave-1: ${{ steps.waves-on-shell.outputs.wave-1 }}
+      on-shell-wave-2: ${{ steps.waves-on-shell.outputs.wave-2 }}
+      on-shell-wave-3: ${{ steps.waves-on-shell.outputs.wave-3 }}
+      on-shell-wave-4: ${{ steps.waves-on-shell.outputs.wave-4 }}
+      on-shell-wave-5: ${{ steps.waves-on-shell.outputs.wave-5 }}
+      on-shell-wave-6: ${{ steps.waves-on-shell.outputs.wave-6 }}
+      on-shell-wave-7: ${{ steps.waves-on-shell.outputs.wave-7 }}
+      on-shell-wave-8: ${{ steps.waves-on-shell.outputs.wave-8 }}
+      on-shell-wave-9: ${{ steps.waves-on-shell.outputs.wave-9 }}
+      on-shell-wave-10: ${{ steps.waves-on-shell.outputs.wave-10 }}
+      # Every other kit to rebuild, in waves. They do not need the base, so a
+      # base failure does not skip them.
+      wave-1: ${{ steps.waves.outputs.wave-1 }}
+      wave-2: ${{ steps.waves.outputs.wave-2 }}
+      wave-3: ${{ steps.waves.outputs.wave-3 }}
+      wave-4: ${{ steps.waves.outputs.wave-4 }}
+      wave-5: ${{ steps.waves.outputs.wave-5 }}
+      wave-6: ${{ steps.waves.outputs.wave-6 }}
+      wave-7: ${{ steps.waves.outputs.wave-7 }}
+      wave-8: ${{ steps.waves.outputs.wave-8 }}
+      wave-9: ${{ steps.waves.outputs.wave-9 }}
+      wave-10: ${{ steps.waves.outputs.wave-10 }}
       # Every discovered kit, regardless of what changed — the version gate
       # below checks all of them, not just the ones touched, because an
       # unresolvable version is a repo-wide problem and finding it only when
@@ -255,13 +299,14 @@ jobs:
           # calls produces no builds, so the publish job does not run at all —
           # not even as a dry run — and the PR that changes the publishing
           # logic is the one PR that never exercises it.
-          shared_filters=$(printf 'shared:\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s' \
+          shared_filters=$(printf 'shared:\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s' \
             '  - ".github/workflows/build-and-publish-kits.yml"' \
             '  - ".github/workflows/publish-one-kit.yml"' \
             '  - "scripts/check-kit-name.sh"' \
             '  - "scripts/discover-kits.sh"' \
             '  - "scripts/kit-dependents.sh"' \
             '  - "scripts/kit-version.sh"' \
+            '  - "scripts/kit-waves.sh"' \
             '  - "scripts/publish-kit.sh"' \
             '  - "scripts/verify-kit-image.sh"')
           emit_output "shared-filters" "$shared_filters"
@@ -391,6 +436,20 @@ jobs:
             echo "kits=$(jq -c .none <<<"${split}")"
           } >> "$GITHUB_OUTPUT"
 
+      # Cuts each list into `wave-1` .. `wave-10`, at most 10 kits each. An
+      # empty wave is `[]`. See WAVES at the top.
+      - name: Slice the kits into waves
+        id: waves
+        env:
+          KITS: ${{ steps.collect.outputs.kits }}
+        run: ./scripts/kit-waves.sh
+
+      - name: Slice the kits built on the base into waves
+        id: waves-on-shell
+        env:
+          KITS: ${{ steps.collect.outputs.kits-on-shell }}
+        run: ./scripts/kit-waves.sh
+
   # Gates the build. Resolves the publish version for EVERY kit in the repo, not
   # just the ones being rebuilt, and fails if any of them has none.
   #
@@ -442,52 +501,313 @@ jobs:
       kit: shell
       no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
 
-  kit-on-shell:
+  # THE LANE OF KITS BUILT ON THE BASE, one job per wave.
+  #
+  # Every wave job in this file has the same six parts, and only the wave
+  # number changes from one to the next:
+  #
+  #   needs    detect-changes, for the wave's kits; verify-versions and, in
+  #            this lane, the base, for their results; and the wave before it
+  #            in the same lane, which is what makes the waves run one at a
+  #            time.
+  #   if       `!cancelled()`, so a failed or skipped wave does not stop this
+  #            one; the version gate passed; this wave holds a kit (an empty
+  #            one is `[]`, and a matrix over no kit is an error, not a no-op);
+  #            and, in this lane, the base was published or did not build.
+  #   strategy one leg per kit of the wave. `fail-fast: false`, because one
+  #            kit's failure must not stop the others: these builds pull from
+  #            independent upstreams, and one vendor's bad release should cost
+  #            one stale kit, not a night's worth of rebuilds. There is no cap
+  #            on the matrix: a cap creates every job at once and holds the
+  #            ones over it, and a wave is never more than 10 kits.
+  #   uses     publish-one-kit.yml, where everything one kit needs lives.
+  #   secrets  the Docker Hub sign-in of publish-one-kit.yml.
+  #   with     the kit, and the manual run's `no-cache`.
+  #
+  # The matrix is on the wave job, and not in a reusable workflow of its own
+  # between this file and publish-one-kit.yml, because GitHub allows a workflow
+  # file 50 calls of reusable workflows and counts each call in the tree, not
+  # each file: a wave job here already costs two (publish-one-kit.yml and the
+  # Hub page sync it calls). scripts/kit_waves_test.go does the count.
+
+  kit-on-shell-1:
     needs: [detect-changes, verify-versions, shell]
     if: >-
-      !cancelled() &&
-      needs.verify-versions.result == 'success' &&
-      needs.detect-changes.outputs.kits-on-shell != '[]' &&
-      needs.detect-changes.outputs.kits-on-shell != 'null' &&
-      needs.detect-changes.outputs.kits-on-shell != '' &&
-      (needs.shell.result == 'success' || needs.shell.result == 'skipped')
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-1 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
     strategy:
-      # One kit's failure must not stop the others: these builds pull from
-      # independent upstreams, and one vendor's bad release should cost one
-      # stale kit, not a night's worth of rebuilds.
       fail-fast: false
-      # Every leg signs in to Docker Hub, and a wide run fires dozens of those
-      # within a minute from one account, which Hub throttles. The `kit` and
-      # `kit-on-shell` matrices run at the same time and each has its own cap.
-      max-parallel: 4
       matrix:
-        kit: ${{ fromJson(needs.detect-changes.outputs.kits-on-shell) }}
-    permissions:
-      contents: read
-      id-token: write
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-1) }}
     uses: ./.github/workflows/publish-one-kit.yml
     secrets: inherit
     with:
       kit: ${{ matrix.kit }}
       no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
 
-  # These kits do not build on the base, so they run as soon as the version
-  # gate passes and a base failure does not touch them.
-  kit:
-    needs: [detect-changes, verify-versions]
+  kit-on-shell-2:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-1]
     if: >-
-      needs.detect-changes.outputs.kits != '[]' &&
-      needs.detect-changes.outputs.kits != 'null' &&
-      needs.detect-changes.outputs.kits != ''
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-2 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
     strategy:
       fail-fast: false
-      # Independent of `kit-on-shell`'s cap; see there for why it is capped.
-      max-parallel: 10
       matrix:
-        kit: ${{ fromJson(needs.detect-changes.outputs.kits) }}
-    permissions:
-      contents: read
-      id-token: write
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-2) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-3:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-2]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-3 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-3) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-4:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-3]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-4 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-4) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-5:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-4]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-5 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-5) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-6:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-5]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-6 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-6) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-7:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-6]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-7 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-7) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-8:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-7]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-8 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-8) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-9:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-8]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-9 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-9) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-on-shell-10:
+    needs: [detect-changes, verify-versions, shell, kit-on-shell-9]
+    if: >-
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-10 != '[]' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.on-shell-wave-10) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  # THE LANE OF EVERY OTHER KIT. These kits do not build on the base, so the
+  # first wave runs as soon as the version gate passes and a base failure does
+  # not touch them. It runs side by side with the lane above.
+
+  kit-1:
+    needs: [detect-changes, verify-versions]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-1 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-1) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-2:
+    needs: [detect-changes, verify-versions, kit-1]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-2 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-2) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-3:
+    needs: [detect-changes, verify-versions, kit-2]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-3 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-3) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-4:
+    needs: [detect-changes, verify-versions, kit-3]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-4 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-4) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-5:
+    needs: [detect-changes, verify-versions, kit-4]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-5 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-5) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-6:
+    needs: [detect-changes, verify-versions, kit-5]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-6 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-6) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-7:
+    needs: [detect-changes, verify-versions, kit-6]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-7 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-7) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-8:
+    needs: [detect-changes, verify-versions, kit-7]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-8 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-8) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-9:
+    needs: [detect-changes, verify-versions, kit-8]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-9 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-9) }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
+
+  kit-10:
+    needs: [detect-changes, verify-versions, kit-9]
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-10 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.detect-changes.outputs.wave-10) }}
     uses: ./.github/workflows/publish-one-kit.yml
     secrets: inherit
     with:
