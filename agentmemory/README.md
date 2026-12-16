@@ -32,9 +32,20 @@ sbx run --name memory-demo claude --kit ./agentmemory .
 
 The kit works on any Linux amd64 or arm64 base. It ships its own Node.js, so the base does not need one.
 
+## Choose a version
+
+The kit installs AgentMemory `0.9.36` by default. To select another published release when creating a sandbox, pass the exact version to the mixin. For example, to reproduce a run with `0.9.35` from a local checkout:
+
+```console
+sbx run --name memory-pinned claude --kit ./agentmemory --kit-arg agentmemory.version=0.9.35 .
+sbx exec memory-pinned -- agentmemory-sbx --version
+```
+
+The override changes only the AgentMemory npm package. Choose a release compatible with the bundled iii engine and workers. Tags such as `latest` and version ranges are not accepted. Existing sandboxes keep their installed version.
+
 ## How it works
 
-- **Everything is in the overlay.** The recipe installs `@agentmemory/agentmemory@0.9.36` with npm (no optional dependencies, no install scripts), the iii engine `0.25.1` that release pins, the `state` `0.22.22` and `http` `0.22.8` workers that its Worker Compose project runs, and Node.js `24.22.2`. Every download is checked against a SHA-256 pinned in the recipe: the iii values are the ones agentmemory 0.9.36 pins, and the worker values are the ones the iii worker registry publishes. The tree lands in `/opt/agentmemory-sbx`, owned by root, with a launcher at `/usr/local/bin/agentmemory-sbx`. Nothing is written under `/home/agent` at build time.
+- **Everything is in the overlay.** The recipe installs the selected `@agentmemory/agentmemory` release with npm (no optional dependencies, no install scripts). It checks the installed package and runs `agentmemory-sbx --version` offline as the sandbox user. The recipe also verifies SHA-256 checksums for iii `0.25.1`, the `state` `0.22.22` and `http` `0.22.8` workers and Node.js `24.22.2`. The tree lands in `/opt/agentmemory-sbx`, owned by root, with a launcher at `/usr/local/bin/agentmemory-sbx`. Nothing is written under `/home/agent` at build time.
 - **No sandbox egress.** agentmemory finds the pinned iii on `PATH`, so it does not download an engine, and `AGENTMEMORY_WORKER_BIN_DIR` points Worker Compose at the bundled workers, so it does not contact the worker registry. All downloads happen when the kit is built, so the kit declares no `network-policy@1` and adds no host to the sandbox allow list. The base agent's own network policy still applies.
 - **Loopback only.** The REST API listens on `127.0.0.1:3111`, the viewer on `127.0.0.1:3113` and the iii engine on `127.0.0.1:49134`. The kit publishes no port.
 - **Persistent, file-backed state.** State lives in `/home/agent/.local/share/agentmemory-sbx/data` and the service runs with a private home in the same directory. The state worker writes to disk every two seconds.
@@ -61,8 +72,10 @@ For another MCP client:
 ## Verify
 
 ```console
-cd agentmemory && docker buildx build . -f agentmemory.yaml --output type=cacheonly
+scripts/test-kit.sh --validate-only agentmemory
+docker buildx build ./agentmemory -f agentmemory/agentmemory.yaml --build-arg version=0.9.35 --output type=cacheonly
 sbx kit inspect ./agentmemory
+sbx exec memory-demo -- agentmemory-sbx --version
 sbx exec memory-demo -- agentmemory-sbx status
 ```
 
