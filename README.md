@@ -7,6 +7,15 @@ Each top-level directory holding a `<kit>/<kit>.yaml` is a **kit**: a declaratio
 The remaining top-level directories are shared infrastructure: [`spec/`](./spec) and [`tck/`](./tck) (the Go implementation of the **v2** kit format, kept as a record of what these kits migrated from — see [Packages](#packages)), [`scripts/`](./scripts) (maintainer utilities), and [`skills/`](./skills).
 
 > [!NOTE]
+> **2026-12-16: `main` now holds the v3 kits.** They were developed on the
+> `v3` branch, which no longer exists. The v2 kits that `main` used to hold are
+> on the [`v2`](https://github.com/docker/sbx-kits-contrib/tree/v2) branch,
+> frozen: they receive no further changes and their images stay at their last
+> publish. A git reference that has to keep loading a v2 kit needs
+> `#ref=v2&dir=<kit>`; one that said `#ref=v3` needs `#ref=main`, or no `ref`
+> at all. See [#550](https://github.com/docker/sbx-kits-contrib/issues/550).
+
+> [!NOTE]
 > Kits are experimental. The descriptor grammar, CLI commands, and experience
 > for creating, loading, and managing kits are subject to change as the
 > feature evolves. Bugs and feature requests for the kits in this repo
@@ -228,7 +237,7 @@ sbx run sbx/claude:latest --kit sbx/mise:latest .
 Or target this repo directly over git:
 
 ```console
-sbx run "git+https://github.com/docker/sbx-kits-contrib.git#dir=claude" .
+sbx run "git+https://github.com/docker/sbx-kits-contrib.git#dir=aider" .
 ```
 
 The fragment after `#` accepts two parameters, both optional:
@@ -236,28 +245,27 @@ The fragment after `#` accepts two parameters, both optional:
 | Parameter | Purpose | Example |
 | --- | --- | --- |
 | `dir` | Subdirectory inside the repo containing the kit | `#dir=task` |
-| `ref` | Git ref to check out — branch, tag, or commit SHA | `#ref=v1.0.0` |
+| `ref` | Git ref to check out — branch, tag, or commit SHA | `#ref=main` |
 
 Combine them with `&`:
 
 ```console
-# Pin to a tag — the recommended form for production use
-sbx run shell --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v0.2.0&dir=task" .
-
 # Track a branch (less stable; the kit may change under you)
 sbx run shell --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=main&dir=task" .
 
-# Pin to an exact commit SHA — fully reproducible
+# Pin to an exact commit SHA — fully reproducible, the recommended form for production use
 sbx run shell --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=abc1234&dir=task" .
 ```
+
+This repo does not tag kit releases, so there is no tag to pin a v3 kit to: the existing `v0.x` tags predate the v3 kits and hold v2 kits, the ones now on the `v2` branch. Pin a commit SHA, or use the published image and its version tag instead.
 
 Without `ref`, sbx clones the default branch shallowly. With a branch or tag, sbx clones at that ref shallowly. With a commit SHA, sbx clones fully and checks out the commit. SSH works in place of HTTPS for private repos (`git+ssh://git@github.com/...`).
 
 For local development, point at a directory. A relative local reference has to be an explicit path (`./task`, not `task`) — a bare value keeps its agent-name or sandbox-name meaning:
 
 ```console
-sbx run ./claude .                    # a workload
-sbx run ./claude --kit ./task .       # a mixin, composed onto it
+sbx run ./aider .                     # a workload
+sbx run ./aider --kit ./task .        # a mixin, composed onto it
 sbx run shell --kit ./task .          # or onto a built-in agent
 ```
 

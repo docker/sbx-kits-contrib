@@ -4,7 +4,7 @@
 # Usage:
 #   scripts/hub-repo-ready.sh <namespace>/<name>
 #
-#   scripts/hub-repo-ready.sh sbx/kiro-kit
+#   scripts/hub-repo-ready.sh sbx/task
 #
 # Emits `ready=true` or `ready=false` on stdout, for $GITHUB_OUTPUT.
 #
@@ -12,7 +12,7 @@
 # repository that holds nothing is either an error (the repo does not exist) or
 # invisible — Hub only renders an overview "when the repository has at least one
 # image". So the sync asks this first and skips rather than failing, which keeps
-# main green while `sbx/<kit>-kit` is still waiting on its first push.
+# main green while `sbx/<kit>` is still waiting on its first push.
 #
 # Deliberately NOT the same question as "did this run publish something": the
 # overview tracks the default branch, and a README fix must reach Hub without

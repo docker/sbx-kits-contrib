@@ -52,8 +52,8 @@ Or from a git URL targeting this repo:
 # From this repo (tracks default branch)
 sbx run "git+https://github.com/docker/sbx-kits-contrib.git#dir=open-interpreter"
 
-# Pinned to a tag
-sbx run "git+https://github.com/docker/sbx-kits-contrib.git#ref=v1.0.0&dir=open-interpreter"
+# Pinned to a commit
+sbx run "git+https://github.com/docker/sbx-kits-contrib.git#ref=<commit-sha>&dir=open-interpreter"
 
 # Local development
 sbx run ./open-interpreter/

@@ -32,14 +32,6 @@ on:
         description: Kit directory at the repo root, e.g. "claude".
         required: true
         type: string
-      move-latest:
-        description: |
-          Also tag the rolling tag. True for the continuous path; a release
-          leaves it alone, because a `<kit>/vX.Y.Z` tag can sit on a commit
-          that is not main's tip and publishing `latest` from one would move
-          it backward. See scripts/publish-kit.sh.
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -171,7 +163,6 @@ jobs:
           NO_CACHE: ${{ (github.event_name == 'schedule' || inputs.no-cache) && '1' || '' }}
           CACHE_FROM: type=gha,scope=${{ inputs.kit }}
           CACHE_TO: type=gha,mode=max,scope=${{ inputs.kit }}
-          MOVE_LATEST: ${{ inputs.move-latest }}
 
       - name: Explain a dry run
         if: env.DRY_RUN != ''

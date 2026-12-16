@@ -19,8 +19,7 @@
 #
 # RESERVED SUFFIXES. A kit may not be named `*-kit` or `*-image`; the reason is
 # delegated to check-kit-name.sh, which is also what the two scripts that
-# COMPOSE a published reference call, and what check-release-tag.sh calls for a
-# name that arrived in a git tag. A guard here alone would not cover those.
+# COMPOSE a published reference call. A guard here alone would not cover those.
 #
 # Checked in a FIRST PASS, before a single name is printed, so the refusal
 # cannot be read as a short list. Callers consume this through process

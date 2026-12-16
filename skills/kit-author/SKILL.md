@@ -10,6 +10,8 @@ globs:
 
 # Kit Author Skill
 
+> **This skill describes v2 kits (`spec.yaml`), which now live on the frozen `v2` branch.** The kits on `main` are Sandbox Kit v3: a `<dir>/<dir>.yaml` descriptor built with `docker buildx`. Do not use the schema, the `<kit>-kit` / `<kit>-image` names or the `sbx kit validate` steps below to author a kit on `main`. Follow [`CONTRIBUTING.md`](../../CONTRIBUTING.md) instead, and for an existing v2 kit use the `migrate-kit-to-v3` skill in [`docker/sandbox-kit-spec`](https://github.com/docker/sandbox-kit-spec) under `.cursor/skills/migrate-kit-to-v3/`.
+
 How to design, write, validate, and distribute kit artifacts (`kind: sandbox` and `kind: mixin`) for Docker Sandboxes. Kits are declarative — a `spec.yaml` plus an optional `files/` tree — and the `sbx` engine translates them into container customizations at sandbox creation or `kit add` time.
 
 Use this skill when:

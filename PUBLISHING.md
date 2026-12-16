@@ -42,8 +42,9 @@ unrelated repositories. `sbx` is not that namespace: everything in it is
 a kit, so the prefix would repeat the org name in every reference and
 carry no information.
 
-That leaves the v2 repositories, which keep their names for as long as
-they are published. They do not collide: `sbx/claude` is the v3 kit,
+That leaves the v2 repositories, which keep their names and are frozen at
+their last publish: the v2 kits live on the `v2` branch, which publishes
+nothing. They do not collide: `sbx/claude` is the v3 kit,
 `sbx/claude-kit` and `sbx/claude-image` are the v2 pair. Nothing collides
 by construction rather than by luck, because no kit directory is named
 `*-kit` or `*-image` — `scripts/discover-kits.sh` refuses one, so the two
@@ -108,8 +109,7 @@ that builds on it, after it. Its whole publish job, Hub page sync
 included, must succeed for its dependents to run. A failed `shell` skips
 those kits; kits that do not build on it are unaffected. Pull requests
 build only what changed, as dry runs, so a dependent in a pull request
-builds against the base already published. A release (`release-kit.yml`)
-does not move `latest`, so it does not rebuild dependents.
+builds against the base already published.
 
 ## What publishing derives
 
@@ -269,9 +269,18 @@ image with the new version, stamps
 `org.opencontainers.image.version`, and publishes the provide at that
 version, from the one edit.
 
-Releases do not move `latest`. `latest` follows `main`, the tip every kit
-is built against on every PR, while a version tag is a fixed point
-someone chose to pin.
+Every publish from `main` moves `latest` together with the version tag:
+both come from one build, so they resolve to the same digest. `latest`
+follows `main`, the tip every kit is built against on every PR, while a
+version tag is the point to pin. No workflow publishes a version and
+leaves `latest` alone.
+
+**Git tags publish nothing.** The tag-triggered release workflow,
+which republished one kit from a `<kit>/vX.Y.Z` tag, has been removed. The
+Docker Hub OIDC connection only trusts `refs/heads/main` (see the ruleset
+above), so a run started from a tag could not sign in to push anyway. Do
+not push a `<kit>/vX.Y.Z` tag expecting a publish: change the version on
+`main` instead.
 
 > What a version means changed with it. A v2 kit's version described the
 > *kit* — its spec, files, network policy and hooks — and said nothing

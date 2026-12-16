@@ -16,10 +16,10 @@ onto a shell workload and run `devin`.
 sbx run <shell-workload> --kit docker.io/sbx/devin-enterprise-mixin:latest --kit-arg devin-enterprise-mixin.org=acme .
 ```
 
-Or from the v3 branch:
+Or from this repo over git:
 
 ```console
-sbx run <shell-workload> --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v3&dir=devin-enterprise-mixin" --kit-arg devin-enterprise-mixin.org=acme .
+sbx run <shell-workload> --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=devin-enterprise-mixin" --kit-arg devin-enterprise-mixin.org=acme .
 ```
 
 Or from a local checkout:

@@ -81,21 +81,19 @@ Refuses a kit name ending in `-kit` or `-image`. Exit 0 usable, 1 reserved,
 ```
 
 A v3 kit publishes as `<registry>/<namespace>/<name>`, and `-kit` / `-image`
-are the v2 scheme's two names for one kit, still published from the frozen v2
-branch into the same `sbx` namespace. So `foo-kit` would resolve to
+are the v2 scheme's two names for one kit, frozen at their last publish from
+the `v2` branch, in the same `sbx` namespace. So `foo-kit` would resolve to
 `sbx/foo-kit` and overwrite the v2 artifact belonging to `foo`.
 
-The rule lives in one file because it has to hold at four moments:
-`discover-kits.sh` lists kits, `publish-kit.sh` and `kit-meta.sh` compose a
-reference from an argument, and `check-release-tag.sh` takes a name out of a
-git tag a human pushed. The last three are not fed by discovery, so a guard in
-the lister alone would not cover a hand-run `publish-kit.sh claude-kit` or a
-`claude-kit/v1.0.0` tag.
+The rule lives in one file because it has to hold at three moments:
+`discover-kits.sh` lists kits, and `publish-kit.sh` and `kit-meta.sh` compose a
+reference from an argument. The last two are not fed by discovery, so a guard
+in the lister alone would not cover a hand-run `publish-kit.sh claude-kit`.
 
 ## `kit-version.sh` — the version a kit publishes under
 
 Resolves the version that becomes the kit's image tag. One resolver, so
-`publish-kit.sh` and `check-release-tag.sh` cannot disagree about what a kit's
+`publish-kit.sh` and anything else that asks cannot disagree about what a kit's
 version is.
 
 ```bash
@@ -344,26 +342,3 @@ A v3 kit is one image, so there is one Hub repository per kit. The
 `<kit>-image` repository are no longer emitted; `hub-overview.yml` already
 treats an absent `image-repository` as "nothing to sync", so its base-image
 steps skip cleanly.
-
-## `check-release-tag.sh` — release tag ↔ published version
-
-Validates a `<kit>/vX.Y.Z` release tag and resolves what it names. Run it
-against a tag **before** pushing it:
-
-```bash
-./scripts/check-release-tag.sh github-ssh/v1.0.0
-```
-
-It refuses a tag that is malformed, names a kit that does not exist, or names a
-version the kit does not publish. The last one is the point: the published tag
-comes from the descriptor, not from the git tag, so without this check a
-`claude/v9.9.9` tag publishes `claude:2.1.267` — a release announcing a
-version that exists nowhere but in git.
-
-It asks `kit-version.sh` rather than reading a literal `version:` itself, so it
-cannot disagree with what `publish-kit.sh` actually tags. Its diagnostics name
-where the number lives, which for most kits is an arg default rather than the
-`version:` field that references it.
-
-On success it prints `kit=` and `version=` on stdout (diagnostics go to stderr),
-which is why `release-kit.yml` can redirect it straight into `$GITHUB_OUTPUT`.

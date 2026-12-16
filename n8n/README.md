@@ -28,20 +28,20 @@ The kit declares one `inject` rule for the host arg. `n8n` is a custom service, 
 ## Usage
 
 ```console
-sbx run --kit "docker.io/sbx/n8n-kit:latest" claude
+sbx run --kit "docker.io/sbx/n8n:latest" claude
 ```
 
 Or target this repo directly over git, or a local clone:
 
 ```console
-sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=v3&dir=n8n" claude
+sbx run --kit "git+https://github.com/docker/sbx-kits-contrib.git#dir=n8n" claude
 sbx run --kit ./n8n/ claude
 ```
 
 Against n8n Cloud or a remote self-hosted instance:
 
 ```console
-sbx run --kit "docker.io/sbx/n8n-kit:latest" \
+sbx run --kit "docker.io/sbx/n8n:latest" \
   --kit-arg host=myorg.app.n8n.cloud \
   --kit-arg scheme=https \
   --kit-arg port=443 \

@@ -19,7 +19,7 @@ the check that catches most mistakes — but the built artifact is not judged.
 ## Spec choices worth flagging for review
 
 <!-- Decisions a reviewer should sanity-check: unusual image, deliberately narrow
-permissions.network.allow, workaround for a known bug, etc. -->
+`network-policy@1` allow-list, workaround for a known bug, etc. -->
 
 ## Origin
 
@@ -27,16 +27,18 @@ permissions.network.allow, workaround for a known bug, etc. -->
 
 ## Test plan
 
-CI runs `kit validate` and the TCK on every PR. CI does **not** run e2e on
-fork PRs (Docker Hub secrets aren't exposed there), so the e2e step below is
+CI builds the kit, which validates its descriptor, and runs the TCK on every
+PR. CI does **not** run e2e on fork PRs (Docker Hub secrets aren't exposed there), so the e2e step below is
 required from your side before requesting review.
 
-- [ ] `sbx kit validate ./<kit>/` passes
+- [ ] `cd <kit> && docker buildx build . -f <kit>.yaml --output type=cacheonly`
+      passes. The build is what validates a v3 descriptor; `sbx kit validate`
+      does not accept a v3 source kit.
 - [ ] `./scripts/test-kit.sh <kit>` passes (the TCK)
 - [ ] `./scripts/test-kit-e2e.sh <kit>` passes. The script applies the same
       `deny-all` baseline CI uses and scopes everything to its own daemon
       (`--app-name sbx-kits-contrib-tck`), so my main sbx state is untouched.
-      Every entry I added to `permissions.network.allow` came from
+      Every host I added to the `network-policy@1` allow-lists came from
       `sbx --app-name sbx-kits-contrib-tck policy log <tck-e2e-…>`, not a guess.
 - [ ] `DRY_RUN=true ./scripts/hub-logo.sh <kit>` resolves the descriptor's
       `iconUrl` to a PNG or SVG, or the kit deliberately declares none.

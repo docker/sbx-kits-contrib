@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       # Hub throttles this shared account's login and managed-settings requests.
-      # Match main's cap so a full-kit run can still read its organization policy.
+      # The cap keeps a full-kit run able to read its organization policy.
       max-parallel: 10
       matrix:
         kit: ${{ fromJson(inputs.kits) }}
@@ -134,7 +134,7 @@ jobs:
       # unqualified `docker buildx build` above resolves to one that can. It is
       # the same step, at the same pin, that tck.yml already runs before its own
       # kit builds; e2e.yml never had it, and because this workflow had never
-      # run on the v3 branch, nothing had reported it.
+      # run against v3 kits, nothing had reported it.
       #
       # No setup-qemu beside it: `sbx` builds without `--platform`, so every
       # build here is native and nothing is emulated.
