@@ -11,7 +11,7 @@ description: >-
   overlay, with ChatGPT sign-in and OpenAI/Anthropic API keys kept on the host
   by the sandbox proxy. Layer it onto a shell base and run `freehand`.
 sourceUrl: https://github.com/microsoft/FreeHand
-iconUrl: https://raw.githubusercontent.com/microsoft/FreeHand/main/desktop/build/icon.png
+iconUrl: https://raw.githubusercontent.com/microsoft/FreeHand/a00c66cddd3e558fbc97753ec94a8c0f512ac708/src/freehand/web/favicon.svg
 
 kind: mixin
 

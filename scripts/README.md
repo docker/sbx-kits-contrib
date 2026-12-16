@@ -257,14 +257,71 @@ scripts/hub-logo.sh claude                  # needs HUB_USERNAME / HUB_TOKEN
 
 Downloads the descriptor's `iconUrl` and uploads it to the kit's Hub repository
 through Hub's media endpoint. No `iconUrl` is a skip; an `iconUrl` that is the
-repository's own Hub logo URL is a skip too (nothing to mirror). Refuses an image
-that is not PNG or SVG by content, or one over `MAX_LOGO_BYTES` (1 MiB). Fetches
-what Hub serves and uploads only when the bytes differ, or when `FORCE=true`.
-The upload is the raw image body with its MIME type as `Content-Type`, which is
-the shape Hub's media endpoint accepts (a multipart form is rejected). Prints
-`source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`) and `detail=`
-for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub error, 2 a usage or kit error.
-`HUB_API` points it at a stand-in server; `hub_logo_test.go` runs it against one.
+repository's own Hub logo URL is a skip too (nothing to mirror). Fetches what
+Hub serves and uploads only when the bytes differ, or when `FORCE=true`. The
+upload is the raw image body with its MIME type as `Content-Type`, which is the
+shape Hub's media endpoint accepts (a multipart form is rejected).
+
+A logo that cannot be used is **refused**, which is a different outcome from an
+error. These are all the refusals. The first group is the script's local
+checks. They run before logging in, so a dry run reports them:
+
+- the `iconUrl` is not an `https://` URL (the scheme in any case). Nothing else is downloaded, and a
+  redirect that leaves https is not followed (that one is an error, exit 1);
+- the `iconUrl` answers 404 or 410;
+- the file is empty, or over `MAX_LOGO_BYTES` (1 MiB);
+- the file is neither PNG nor SVG by content;
+- it is a PNG without an IHDR header;
+- it is a PNG wider or taller than `MAX_LOGO_PIXELS` (1000; Docker Hub answers
+  `maximum logo size is 1000x1000`);
+- it is an SVG with NUL bytes (UTF-16, or not text);
+- it is an SVG with an entity or attribute-list declaration (the bytes
+  `<!ENTITY` or `<!ATTLIST`);
+- it is an SVG that the XML parser cannot read as UTF-8 up to its root
+  element: malformed, or cut short before the root's tag ends. Only the root
+  element is read. What follows its tag is not checked;
+- it is an SVG whose root element is not `svg`. The root may have no
+  namespace or be in the SVG namespace, under any prefix (`<svg:svg>` is
+  fine). `<SVG>` and an `<svg>` inside `<html>` are refused;
+- it is an SVG root without both a `width` and a `height` as plain pixel
+  numbers (`64`, `64px`, `25.5`), over 0 and at most `MAX_LOGO_PIXELS`. `100%`,
+  `1em` and `24pt` are refused. A `viewBox` is not a size: a root with a
+  `viewBox` and no `width` and `height` is refused (Docker Hub answers
+  `invalid svg height` for a root without a size).
+
+The last refusal is Docker Hub's, and only a real run can meet it:
+
+- Docker Hub answers the upload with 400, 413, 415 or 422. Its reason is reported.
+
+Two of the local checks repeat rules Docker Hub has refused logos over: the PNG
+pixel limit and the SVG root without a size. The others are this script's own
+rules. A logo that passes a dry run has passed the local checks. Docker Hub has
+not seen it, and can still refuse it at the upload.
+
+The file is uploaded as it was downloaded, or not at all. The script never
+resizes or rewrites a logo.
+
+The script needs `curl` and `jq`. For an SVG it also needs `python3`, standard
+library only, which reads the root element. Without `python3` an SVG logo is an
+error (exit 1), not a refusal.
+
+`ON_REFUSAL` decides what a refusal does. `fail`, the default, is exit 3: the
+pull-request leg of `hub-overview.yml` uses it, so a logo that breaks a local
+check fails the pull request that adds it. That leg runs for the kits the pull
+request builds, after their dry-run build succeeds. A pull request that changes
+this script or `hub-overview.yml` runs it for every kit. `warn`
+is exit 0 with `action=refused`: the default-branch leg uses it, so a refused
+logo does not fail an overview job whose README sync has already succeeded. Under GitHub Actions a refusal also prints an
+`::error::` or `::warning::` annotation and adds a line to the job summary, both
+naming the kit and the rule.
+
+Prints `source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`,
+`refused`) and `detail=` for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub
+error (a failed login, a 401, 403 or 5xx at the upload, a download that fails
+for any reason other than 404 or 410, no `python3` for an SVG) under either policy, 2 a usage or kit
+error, 3 a refused logo.
+`HUB_API` points it at a stand-in server; `hub_logo_test.go` runs it against one,
+over TLS, because an `iconUrl` has to be https.
 Logo files are not kept in this repository, on purpose.
 
 ## `kit-meta.sh` — Hub-facing metadata from a descriptor
