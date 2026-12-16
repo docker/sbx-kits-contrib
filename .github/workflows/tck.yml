@@ -435,7 +435,7 @@ jobs:
   #   * e2e-nightly — the rolling nightly build, so kits are exercised against
   #     what sbx will ship next. Informational only — its result never feeds the
   #     `e2e` gate, so a broken nightly shows red on the PR but does NOT block
-  #     merge.
+  #     merge. It runs on the classic backend for now; e2e.yml says why.
   #
   # THE `release` CHANNEL IS GONE, and deliberately so. The stable line predates
   # kit v3 and cannot load these kits at all, so an e2e leg against it would fail
