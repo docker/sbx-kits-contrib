@@ -347,7 +347,7 @@ if [ "$kind" = "mixin" ]; then
     if [ -z "$host" ] && [ -z "$host_conflict" ]; then
       # The registry kit remains available after local agent source removal.
       # Explicit requirements and conflict handling above still take priority.
-      host="dhi.io/shell:latest"
+      host="docker.io/sbx/shell:latest"
       host_source="the default DHI Shell workload"
     fi
   fi
@@ -849,6 +849,11 @@ if [ -n "$POLICY" ]; then
             host = $3
             sub(/:[0-9]+$/, "", host)
             sub("\\." sb "\\.docker\\.internal$", "", host)
+            # apt looks up SRV records (_http._tcp.<host>) for the sandbox
+            # proxy it is configured with. That is a DNS lookup of the proxy
+            # of the sandbox itself, not egress the kit makes, and some sbx
+            # releases log it as blocked.
+            if (host ~ /^_[^.]+\._(tcp|udp)\.gateway\.docker\.internal$/) next
             print host
           }' | sort -u)
       expected_blocked=""
