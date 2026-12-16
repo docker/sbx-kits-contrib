@@ -1,0 +1,71 @@
+name: Prepare sbx
+
+# Resolves an sbx channel to a build, downloads it once, and shares it as an
+# artifact. tck.yml calls this once per channel and hands the artifact to every
+# e2e wave of that lane, so all the kits of a lane test the same sbx build.
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: sbx build channel to prepare — "rc", "nightly", or "release".
+        required: true
+        type: string
+    outputs:
+      artifact-id:
+        description: Id of the artifact that holds the sbx tarball and its version.
+        value: ${{ jobs.prepare-sbx.outputs.artifact-id }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-sbx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Downloaded ONCE per lane here and shared with every wave of that lane
+      # as an artifact, rather than having every kit job fetch the same release
+      # asset again.
+      #
+      # The channel → version lookup is scripts/install-sbx.sh's `--resolve`, so
+      # there is exactly one definition of what "rc" means and a developer
+      # installing sbx by hand gets the same build CI tested. This job cannot just
+      # run install-sbx.sh outright: that installs, and what is wanted here is the
+      # tarball itself, to hand to the matrix.
+      - name: Download sbx (${{ inputs.channel }})
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(./scripts/install-sbx.sh --resolve "$CHANNEL")
+          if [ -z "$VERSION" ]; then
+            echo "::error::No sbx version found for ${CHANNEL}"
+            exit 1
+          fi
+          echo "Using sbx ${CHANNEL}: ${VERSION}"
+          mkdir -p "${RUNNER_TEMP}/sbx-package"
+          curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "https://github.com/docker/sbx-releases/releases/download/${VERSION}/DockerSandboxes-linux.tar.gz" \
+            -o "${RUNNER_TEMP}/sbx-package/DockerSandboxes-linux.tar.gz"
+          tar tzf "${RUNNER_TEMP}/sbx-package/DockerSandboxes-linux.tar.gz" > /dev/null
+          printf '%s\n' "$VERSION" > "${RUNNER_TEMP}/sbx-package/version"
+
+      # An artifact name has to be unique in a run. A run prepares each channel
+      # once, so the channel is enough.
+      - name: Share sbx with kit matrix
+        id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbx-${{ inputs.channel }}-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sbx-package/
+          # A week: only the jobs of this run read the tarball, re-runs
+          # included.
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

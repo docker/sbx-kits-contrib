@@ -267,8 +267,9 @@ func TestKitWaves_FailsWhenJqFails(t *testing.T) {
 // the slicer fills and no job reads would leave its kits untested with every
 // check green, so the two counts have to agree. A wave that does not need the
 // one before it would run side by side with it, so the chain is checked too:
-// each wave needs the wave before it in its lane, and the first wave of a
-// nightly lane needs the last wave of both gating lanes.
+// each wave needs the wave before it in its lane, the first wave of a nightly
+// lane needs the last wave of both gating lanes, and every e2e wave needs the
+// one job that prepares sbx for its lane.
 func TestKitWaves_TckWorkflowReadsEveryWave(t *testing.T) {
 	script, err := os.ReadFile("kit-waves.sh")
 	if err != nil {
@@ -308,6 +309,14 @@ func TestKitWaves_TckWorkflowReadsEveryWave(t *testing.T) {
 				needs += fmt.Sprintf(", %s-%d", lane, i-1)
 			case strings.HasPrefix(lane, "e2e-nightly-"):
 				needs += ", " + afterGating
+			}
+			// Every e2e wave also needs the job that prepares sbx for its
+			// lane once.
+			switch {
+			case lane == "e2e-rc":
+				needs += ", prepare-sbx-rc"
+			case strings.HasPrefix(lane, "e2e-nightly-"):
+				needs += ", prepare-sbx-nightly"
 			}
 			if want := fmt.Sprintf("  %s-%d:\n    needs: [%s]\n", lane, i, needs); !strings.Contains(workflow, want) {
 				t.Errorf("job %s-%d does not have `needs: [%s]`", lane, i, needs)

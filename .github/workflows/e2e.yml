@@ -26,11 +26,10 @@ name: Kit e2e
 # what keeps a full-kit run inside what Docker Hub allows one account; see the
 # comment on the matrix.
 #
-# Each call also runs its own `prepare-sbx`, so a run resolves the channel and
-# downloads sbx once per wave, not once per lane. `rc` and `nightly` both move:
-# when a new build is published while a run is going, the waves before and
-# after that moment test different builds under one lane's name. The version
-# a job runs is in its "Verify sbx installation" step.
+# The sbx build itself comes from the caller: prepare-sbx.yml resolves the
+# channel and downloads sbx once per lane, and every wave of that lane gets the
+# same artifact through `sbx-artifact-id`. So all the kits of a lane test one
+# sbx build.
 #
 # `channel: release` is still accepted and still resolves, but tck.yml no longer
 # calls it: the stable line predates kit v3 and cannot load these kits at all. See
@@ -67,6 +66,10 @@ on:
         required: false
         type: string
         default: default
+      sbx-artifact-id:
+        description: Artifact with the sbx build to test, from prepare-sbx.yml.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -75,62 +78,7 @@ env:
   APP_NAME: sbx-kits-contrib-tck
 
 jobs:
-  prepare-sbx:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Downloaded ONCE per call here, which is once per wave, and shared with
-      # that wave's kit matrix as an artifact, rather than having every matrix
-      # leg fetch the same release asset again.
-      #
-      # The channel → version lookup is scripts/install-sbx.sh's `--resolve`, so
-      # there is exactly one definition of what "rc" means and a developer
-      # installing sbx by hand gets the same build CI tested. This job cannot just
-      # run install-sbx.sh outright: that installs, and what is wanted here is the
-      # tarball itself, to hand to the matrix.
-      - name: Download sbx (${{ inputs.channel }})
-        env:
-          CHANNEL: ${{ inputs.channel }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION=$(./scripts/install-sbx.sh --resolve "$CHANNEL")
-          if [ -z "$VERSION" ]; then
-            echo "::error::No sbx version found for ${CHANNEL}"
-            exit 1
-          fi
-          echo "Using sbx ${CHANNEL}: ${VERSION}"
-          mkdir -p "${RUNNER_TEMP}/sbx-package"
-          curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://github.com/docker/sbx-releases/releases/download/${VERSION}/DockerSandboxes-linux.tar.gz" \
-            -o "${RUNNER_TEMP}/sbx-package/DockerSandboxes-linux.tar.gz"
-          tar tzf "${RUNNER_TEMP}/sbx-package/DockerSandboxes-linux.tar.gz" > /dev/null
-          printf '%s\n' "$VERSION" > "${RUNNER_TEMP}/sbx-package/version"
-
-      # An artifact name has to be unique in a run, and a run now calls this
-      # workflow many times: once per wave, and for the nightly once per
-      # backend too. A called workflow is told nothing about which call it is,
-      # so the name is built from what differs between the calls: the channel,
-      # the backend, and the first kit of the wave (waves of one run share no
-      # kit). Two calls that agree on all three fail here, at the upload.
-      - name: Share sbx with kit matrix
-        id: upload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: sbx-${{ inputs.channel }}-${{ inputs.backend }}-${{ fromJson(inputs.kits)[0] }}-linux-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sbx-package/
-          # A week: only the jobs of this run read the tarball, re-runs
-          # included, and a run now uploads one per wave and lane.
-          retention-days: 7
-          compression-level: 0
-          if-no-files-found: error
-
   test-kit-e2e:
-    needs: prepare-sbx
     # End-to-end test: install sbx for the requested channel, authenticate against
     # Docker Hub non-interactively, and compose the kit into a real sandbox. The
     # caller guards this against fork PRs (Docker Hub secrets are not exposed
@@ -206,7 +154,7 @@ jobs:
       - name: Download prepared sbx
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.prepare-sbx.outputs.artifact-id }}
+          artifact-ids: ${{ inputs.sbx-artifact-id }}
           path: ${{ runner.temp }}/sbx-package
           merge-multiple: true
 
