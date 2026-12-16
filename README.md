@@ -57,6 +57,7 @@ This repo ships **34 workloads and 78 mixins**. Every workload except `openhands
 ├── <kit>.dockerfile     # the recipe — found by filename stem
 ├── <kit>-context.md     # the agent-context body, referenced as contentFile:
 ├── files/               # optional assets the recipe COPYs in
+├── testdata/test_*.py   # optional unit tests, run unprivileged on the CI runner
 └── README.md            # what this kit is and how to use it
 ```
 
@@ -358,7 +359,7 @@ Validation enforces that every `credential@1` `inject[].domain` appears in the *
 
 ## CI
 
-Pull requests build every changed kit with the v3 frontend, which is what validates the descriptor, and run `kit-tck` against the built artifact. Merges to `main` publish. The workflows are in [`.github/workflows/`](.github/workflows) and are the authority on what runs; [`PUBLISHING.md`](./PUBLISHING.md) covers the publishing half — what gets pushed, under what name, and with what tags.
+Pull requests build every changed kit with the v3 frontend, which is what validates the descriptor, and run `kit-tck` against the built artifact. Whenever kits are tested, CI also runs every kit's `testdata/test_*.py` and `tests/test_*.py` with `python3 -m unittest`, as part of the same `conformance` gate. They run directly on the GitHub runner, as its non-root user, outside any container, with the runner's own `python3` and only the standard library: a suite there cannot need root, a container, a mount set up for it, or a third-party module. A suite that needs any of those gets its own job; a `skipUnless` guard would show up as a pass in the CI summary. Merges to `main` publish. The workflows are in [`.github/workflows/`](.github/workflows) and are the authority on what runs; [`PUBLISHING.md`](./PUBLISHING.md) covers the publishing half — what gets pushed, under what name, and with what tags.
 
 Note that a fork PR does not receive repository secrets, so any leg needing Docker Hub credentials is skipped on it. Run the local verification above before opening a PR from a fork.
 
