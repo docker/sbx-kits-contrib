@@ -12,6 +12,10 @@ name: Kit e2e
 # so kits are exercised both against the build closest to shipping and against
 # what sbx will ship next, without nightly ever blocking a merge.
 #
+# The nightly leg pins the classic backend, because the nightly can turn the
+# Runtime backend on by itself and that one does not yet serve everything the
+# kits use. See the "Pin the classic backend" step below.
+#
 # `channel: release` is still accepted and still resolves, but tck.yml no longer
 # calls it: the stable line predates kit v3 and cannot load these kits at all. See
 # the comment on the e2e legs in tck.yml.
@@ -207,6 +211,24 @@ jobs:
             echo "login failed (attempt $n), retrying in ${delay}s" >&2
             sleep "$delay"
           done
+
+      # The nightly can turn the Runtime backend on by itself. That backend does
+      # not yet serve everything the kits use: install-phase network rules on a
+      # mixin, file modes, and host workloads. Sandbox creation fails there for
+      # those kits, so the nightly leg would stop testing them. This step pins
+      # the classic backend instead. Remove it once the Runtime backend supports
+      # them.
+      #
+      # It runs after the sign-in on purpose. `settings set` talks to the
+      # daemon, and this is the first command here that starts one. The backend
+      # is chosen when the daemon starts, so the restart is what applies the pin.
+      # No `|| true`: a build that refuses the setting must fail here, loudly.
+      - name: Pin the classic backend (nightly)
+        if: inputs.channel == 'nightly'
+        run: |
+          set -euo pipefail
+          sbx --app-name "$APP_NAME" settings set feature.runtime-backend false
+          sbx --app-name "$APP_NAME" daemon restart
 
       # matrix.kit comes from directory names in the PR's own checkout, so it is
       # passed via env rather than interpolated into the script text: a directory
