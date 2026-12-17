@@ -1,0 +1,50 @@
+name: Publish kits
+
+# Reusable publisher: one call of publish-one-kit.yml per kit in `kits`.
+#
+# build-and-publish-kits.yml calls this once per wave of at most 10 kits, one
+# wave after another, so a run is expected to create no more than one wave of
+# a lane's publish jobs at a time. See WAVES at the top of that file.
+#
+# It sits between that file and publish-one-kit.yml because a job has one
+# matrix: the caller's is over the waves, and this one is over the kits of a
+# wave.
+
+on:
+  workflow_call:
+    inputs:
+      kits:
+        description: JSON array of kit directories to publish.
+        required: true
+        type: string
+      no-cache:
+        description: Rebuild without the layer cache; passed on to publish-one-kit.yml.
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  # For publish-one-kit.yml, which mints the GitHub OIDC token it exchanges for
+  # a short-lived Docker Hub token. A called workflow gets no more than its
+  # caller has.
+  id-token: write
+
+jobs:
+  kit:
+    strategy:
+      # One kit's failure must not stop the others: these builds pull from
+      # independent upstreams, and one vendor's bad release should cost one
+      # stale kit, not a night's worth of rebuilds.
+      fail-fast: false
+      # There is no cap on the matrix itself: a cap creates every job at once
+      # and holds the ones over it. The caller keeps `kits` to one wave.
+      matrix:
+        kit: ${{ fromJson(inputs.kits) }}
+    # The kit alone, so its checks read `kit-3 / goose / publish`.
+    name: ${{ matrix.kit }}
+    uses: ./.github/workflows/publish-one-kit.yml
+    secrets: inherit
+    with:
+      kit: ${{ matrix.kit }}
+      no-cache: ${{ inputs.no-cache }}
