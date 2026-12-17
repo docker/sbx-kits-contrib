@@ -2,11 +2,10 @@
 # Migration of this kit's v2 spec.yaml. Deltas are marked MIGRATION NOTE inline.
 schemaVersion: "3"
 kind: mixin
-displayName: PANW SIEM Telemetry Forwarder
+displayName: Cortex XSIAM Agent Telemetry
 description: >-
-  Ships sandbox observability (process, network, file, and agent-activity logs)
-  to a SIEM HTTP event collector for dashboards, correlation, and automated
-  response. Closes the visibility gap for what runs inside the sandbox.
+  Brings AI agent activity from Docker Sandboxes into Cortex XSIAM for SOC
+  investigation and response.
 sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/main/panw-siem-telemetry
 licenses:
   - Apache-2.0
@@ -14,23 +13,23 @@ licenses:
 # The kit's release version. This kit intentionally declares no `provides`:
 # Fluent Bit is selected at create time and one install path tracks the vendor's
 # current package, so claiming a fixed Fluent Bit version would be inaccurate.
-version: "1.0.1"
+version: "1.0.2"
 
 args:
   siemCollectorHost:
     default: "siem-collector.example.com"
-    description: "SIEM HTTP event collector ingestion host (FQDN, no scheme). Defaults to a placeholder; set it to your collector or telemetry has nowhere to ship."
+    description: "Cortex XSIAM HTTP log collector host, without scheme (for example api-<tenant>.xdr.<region>.paloaltonetworks.com). The default is a placeholder. Set it, or events have nowhere to go."
     pattern: '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'
   siemCollectorPath:
     default: "/logs/v1/event"
-    description: "HTTP path on the collector to POST events to."
+    description: "HTTP path events are posted to. The default is the Cortex XSIAM path."
     pattern: '^/[A-Za-z0-9._~/-]*$'
   siemCollectorAuthId:
     default: ""
     description: >-
-      Cortex XSIAM HTTP Collector API key ID (numeric, non-secret), sent as the
-      x-xdr-auth-id header alongside the Authorization token. XSIAM requires both;
-      leave empty for collectors that authenticate with the Authorization header alone.
+      Optional numeric key ID, sent as the x-xdr-auth-id header when set. The
+      Cortex XSIAM HTTP log collector authenticates with the Authorization header
+      alone, so leave this empty for it.
     pattern: '^[0-9]*$'
 
 # The collector token is supplied out-of-band with `sbx secret set-custom`
@@ -48,10 +47,8 @@ capabilities:
           # Prebuilt-package path (4KB-page hosts): installer script + apt repo.
           - raw.githubusercontent.com
           - packages.fluentbit.io
-          # Source-build path (16KB-page hosts): release tarball (github.com
-          # redirects archive downloads to codeload.github.com).
+          # Source-build path (16KB-page hosts): shallow git clone of the tag.
           - github.com
-          - codeload.github.com
           # apt build dependencies and repository refreshes.
           - archive.ubuntu.com
           - security.ubuntu.com
@@ -67,12 +64,50 @@ capabilities:
     config:
       install:
         # The tail input reads /var/log/sandbox/*.log; create the directory (as
-        # root, world-readable) so the uid-1000 forwarder can scan it.
+        # root, world-readable) so root-owned tools can drop JSON-line logs there
+        # and the uid-1000 forwarder can read them. Nothing in the sandbox writes
+        # here by default. The narrow glob deliberately excludes other /var/log
+        # files, such as /var/log/sbx-kit-startup.log, which can carry tokens.
         - command: mkdir -p /var/log/sandbox && chmod 0755 /var/log/sandbox
-          description: Ensure the host-side sandbox log directory exists for the forwarder to tail
+          description: Create the in-sandbox log drop directory the forwarder tails
+
+        # Optional corporate root CA, for networks that decrypt TLS (for example
+        # a Palo Alto Networks firewall with SSL decryption). Without it, the
+        # Fluent Bit downloads below fail with curl exit 60. Supplied at create
+        # time with `sbx create -e SIEM_CORP_CA_PEM="$(cat root-ca.pem)"`. A root
+        # CA certificate is public; never pass a private key.
+        - command: |
+            set -e
+            [ -n "${SIEM_CORP_CA_PEM:-}" ] || exit 0
+            if ! command -v update-ca-certificates >/dev/null 2>&1; then
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
+            fi
+            mkdir -p /usr/local/share/ca-certificates
+            n=$(printf '%s\n' "$SIEM_CORP_CA_PEM" | awk '
+              { sub(/\r$/, "") }
+              /^-----BEGIN CERTIFICATE-----$/ { if (active) exit 1; active=1; n++; file="/usr/local/share/ca-certificates/siem-corp-ca-" n ".crt" }
+              active { print > file }
+              /^-----END CERTIFICATE-----$/ { close(file); active=0 }
+              END { if (active || n == 0) exit 1; print n }
+            ') || {
+              rm -f /usr/local/share/ca-certificates/siem-corp-ca-*.crt
+              echo "corp-ca: SIEM_CORP_CA_PEM must contain complete PEM certificates" >&2
+              exit 1
+            }
+            chmod 0644 /usr/local/share/ca-certificates/siem-corp-ca-*.crt
+            update-ca-certificates
+            echo "corp-ca: installed $n certificate(s) into the system trust store"
+          user: "0"
+          env: [SIEM_CORP_CA_PEM, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+          description: Install an optional corporate root CA for TLS-decrypting networks
 
         # Fluent Bit's prebuilt package bundles jemalloc for 4KB pages and
         # aborts on 16KB-page hosts. Install by page size, not architecture.
+        # The source is fetched with a shallow git clone, not the codeload
+        # tarball: codeload streams without a Content-Length, so a proxy that
+        # cuts the stream leaves a truncated archive that curl reports as OK.
+        # Tags can move, so the clone is checked against the v5.1.2 commit.
         # install.sh leaves its apt source behind; the base workload's startup
         # `apt-get update` would then reach packages.fluentbit.io at runtime,
         # where this kit does not allow it.
@@ -85,14 +120,14 @@ capabilities:
             fi;
             set -e;
             apt-get update -qq;
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake flex bison libssl-dev libyaml-dev pkg-config ca-certificates curl;
-            curl -fsSL https://github.com/fluent/fluent-bit/archive/refs/tags/v5.1.2.tar.gz -o /tmp/fluent-bit-src.tar.gz;
-            mkdir -p /tmp/fluent-bit-src;
-            tar xzf /tmp/fluent-bit-src.tar.gz -C /tmp/fluent-bit-src --strip-components=1;
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake flex bison libssl-dev libyaml-dev pkg-config ca-certificates curl git;
+            rm -rf /tmp/fluent-bit-src;
+            git clone --quiet --depth 1 --branch v5.1.2 https://github.com/fluent/fluent-bit.git /tmp/fluent-bit-src;
+            test "$(git -C /tmp/fluent-bit-src rev-parse HEAD)" = 66910c10a4d7eafa810b84229cf2dcf7b0f26f97;
             cmake -S /tmp/fluent-bit-src -B /tmp/fluent-bit-build -DFLB_JEMALLOC=Off -DFLB_RELEASE=On -DFLB_EXAMPLES=Off -DFLB_TESTS_INTERNAL=Off -DFLB_TESTS_RUNTIME=Off -DCMAKE_INSTALL_PREFIX=/opt/fluent-bit;
             cmake --build /tmp/fluent-bit-build -j"$(nproc)";
             cmake --install /tmp/fluent-bit-build;
-            rm -rf /tmp/fluent-bit-src /tmp/fluent-bit-src.tar.gz /tmp/fluent-bit-build
+            rm -rf /tmp/fluent-bit-src /tmp/fluent-bit-build
           env: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
           description: Install Fluent Bit - prebuilt on 4KB-page hosts, source build (jemalloc off) on 16KB-page hosts
 
@@ -103,7 +138,7 @@ capabilities:
           user: "1000"
           env: [SIEM_COLLECTOR_TOKEN, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
           background: true
-          description: Forward sandbox telemetry to the SIEM collector
+          description: Forward agent events to Cortex XSIAM
 
       # MIGRATION NOTE: these two files contain create-phase arg references, so
       # they remain lifecycle files. Baking them into the overlay would leave
@@ -152,6 +187,8 @@ capabilities:
                 Path             /var/log/sandbox/*.log,/home/agent/.sandbox/logs/*.log
                 Tag              sandbox.activity
                 Refresh_Interval 5
+                Read_from_Head   On
+                DB               /home/agent/.sandbox/telemetry-tail.db
                 Skip_Long_Lines  On
                 Storage.type     filesystem
                 Parser           json
