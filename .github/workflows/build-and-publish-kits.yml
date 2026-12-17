@@ -62,12 +62,32 @@ name: Build and publish kits
 # Shared coordinates (registry, namespace, rolling tag, platforms) come from
 # repository/organisation variables with documented fallbacks, so retargeting is
 # a settings change rather than a workflow edit.
+#
+# WAVES
+#
+# detect-changes sorts each of its two lists (the kits built on the base, and
+# every other kit) and cuts it into waves of at most 10 (scripts/kit-waves.sh).
+# Each list is a lane, and a lane is ONE job: a matrix with one leg per wave,
+# `kit-on-shell-1`, `kit-on-shell-2` and so on, or `kit-1`, `kit-2` and so on.
+# A leg calls publish-kits.yml, which calls publish-one-kit.yml once per kit of
+# the wave. `max-parallel: 1` runs the legs one at a time, and
+# `fail-fast: false` lets the waves after a failed kit run.
+#
+# A leg calls a workflow and needs no runner of its own, so the jobs of a
+# wave's kits are expected to be created only when that wave's call starts,
+# and none of them is created and then held. WAVES at the top of tck.yml says
+# why that matters and how to check it on a run.
+#
+# A wave is also the most kits of a lane that sign in to Docker Hub at the
+# same moment, which Hub throttles when dozens do it within a minute from one
+# account. The size of a wave is set in scripts/kit-waves.sh and nowhere else.
 
 on:
   push:
-    # v3 publishes to its own coordinates (sbx/<kit>, no suffix), so the two
-    # branches never write the same repository.
-    branches: [main, v3]
+    # Only `main` publishes. The v2 kits are frozen on the `v2` branch, and
+    # their repositories (sbx/<kit>-kit, sbx/<kit>-image) carry a suffix these
+    # never use, so nothing here writes over them.
+    branches: [main]
   pull_request:
   # Nightly, because these images track moving upstreams rather than frozen
   # ones: agents are typically installed from a `latest` channel and bases are
@@ -88,7 +108,7 @@ on:
   workflow_dispatch:
     inputs:
       no-cache:
-        description: Rebuild without the layer cache, as the nightly does. The nightly bridge on main sets this for v3.
+        description: Rebuild without the layer cache, as the nightly does.
         type: boolean
         default: false
 
@@ -97,7 +117,7 @@ on:
 # to a pull request cancels that PR's previous run; running pushes, nightlies
 # and dispatches are never cancelled. GitHub keeps only one pending run per
 # group, so a newer run replaces an older pending one, whatever its trigger
-# (the nightly and the nightly-bridge dispatch included). A replacing push
+# (the nightly included). A replacing push
 # rebuilds only what it changed, so kits only the dropped run covered publish
 # on the next nightly.
 concurrency:
@@ -124,11 +144,15 @@ jobs:
     outputs:
       # Whether the `shell` base builds this run.
       build-shell: ${{ steps.collect.outputs.build-shell }}
-      # Kits to rebuild for this event that build on the base.
-      kits-on-shell: ${{ steps.collect.outputs.kits-on-shell }}
-      # Every other kit to rebuild. They do not need the base, so a base
-      # failure does not skip them.
-      kits: ${{ steps.collect.outputs.kits }}
+      # Kits to rebuild for this event that build on the base, cut into
+      # waves: the matrix of the `kit-on-shell` lane, and how many waves it
+      # holds (0 when there is none).
+      on-shell-waves: ${{ steps.waves-on-shell.outputs.waves }}
+      on-shell-wave-count: ${{ steps.waves-on-shell.outputs.wave-count }}
+      # Every other kit to rebuild, the same way, for the `kit` lane. They do
+      # not need the base, so a base failure does not skip them.
+      waves: ${{ steps.waves.outputs.waves }}
+      wave-count: ${{ steps.waves.outputs.wave-count }}
       # Every discovered kit, regardless of what changed — the version gate
       # below checks all of them, not just the ones touched, because an
       # unresolvable version is a repo-wide problem and finding it only when
@@ -179,7 +203,8 @@ jobs:
         # PUSHED (`isBaseSameAsHead`, src/main.ts at the pinned commit); left
         # empty it falls back to the repository's DEFAULT branch instead, and
         # on any other branch that is a `main...<branch>` diff of everything
-        # the branch has ever added. On `v3` that matched the shared filters,
+        # the branch has ever added. While these kits lived on a `v3` branch,
+        # before it became `main`, that matched the shared filters,
         # so every push rebuilt every kit whatever it touched. On `main` the
         # fallback happens to equal the ref being pushed, which is why the
         # empty value looked correct.
@@ -253,14 +278,15 @@ jobs:
           # calls produces no builds, so the publish job does not run at all —
           # not even as a dry run — and the PR that changes the publishing
           # logic is the one PR that never exercises it.
-          shared_filters=$(printf 'shared:\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s' \
+          shared_filters=$(printf 'shared:\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s' \
             '  - ".github/workflows/build-and-publish-kits.yml"' \
+            '  - ".github/workflows/publish-kits.yml"' \
             '  - ".github/workflows/publish-one-kit.yml"' \
-            '  - ".github/workflows/release-kit.yml"' \
             '  - "scripts/check-kit-name.sh"' \
             '  - "scripts/discover-kits.sh"' \
             '  - "scripts/kit-dependents.sh"' \
             '  - "scripts/kit-version.sh"' \
+            '  - "scripts/kit-waves.sh"' \
             '  - "scripts/publish-kit.sh"' \
             '  - "scripts/verify-kit-image.sh"')
           emit_output "shared-filters" "$shared_filters"
@@ -390,6 +416,20 @@ jobs:
             echo "kits=$(jq -c .none <<<"${split}")"
           } >> "$GITHUB_OUTPUT"
 
+      # Cuts each list into waves of at most 10 kits: `waves`, one matrix
+      # entry per wave, and `wave-count`. See WAVES at the top.
+      - name: Slice the kits into waves
+        id: waves
+        env:
+          KITS: ${{ steps.collect.outputs.kits }}
+        run: ./scripts/kit-waves.sh
+
+      - name: Slice the kits built on the base into waves
+        id: waves-on-shell
+        env:
+          KITS: ${{ steps.collect.outputs.kits-on-shell }}
+        run: ./scripts/kit-waves.sh
+
   # Gates the build. Resolves the publish version for EVERY kit in the repo, not
   # just the ones being rebuilt, and fails if any of them has none.
   #
@@ -441,54 +481,56 @@ jobs:
       kit: shell
       no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
 
+  # THE LANE OF KITS BUILT ON THE BASE: one leg per wave, each a call of
+  # publish-kits.yml.
+  #
+  # Both lane jobs in this file have the same parts:
+  #
+  #   needs    detect-changes, for the waves; verify-versions and, in this
+  #            lane, the base, for their results.
+  #   if       `!cancelled()`, so that what a needed job did is judged here by
+  #            hand; the version gate passed; there is a wave (a matrix over no
+  #            wave is an error, not a no-op); and, in this lane, the base was
+  #            published or did not build.
+  #   strategy one leg per wave, one at a time, and a failed wave does not
+  #            stop the ones after it. See WAVES at the top.
+  #   name     the lane and the wave, so the check of a kit reads
+  #            `kit-on-shell-3 / goose / publish`.
+  #   uses     publish-kits.yml, which holds the matrix over the kits of a
+  #            wave. A job has one matrix, and this one is over the waves.
+  #   secrets  the Docker Hub sign-in of publish-one-kit.yml.
+  #   with     the wave's kits, and the manual run's `no-cache`.
   kit-on-shell:
     needs: [detect-changes, verify-versions, shell]
     if: >-
-      !cancelled() &&
-      needs.verify-versions.result == 'success' &&
-      needs.detect-changes.outputs.kits-on-shell != '[]' &&
-      needs.detect-changes.outputs.kits-on-shell != 'null' &&
-      needs.detect-changes.outputs.kits-on-shell != '' &&
-      (needs.shell.result == 'success' || needs.shell.result == 'skipped')
+      ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.on-shell-wave-count != '0' &&
+      (needs.shell.result == 'success' || needs.shell.result == 'skipped') }}
     strategy:
-      # One kit's failure must not stop the others: these builds pull from
-      # independent upstreams, and one vendor's bad release should cost one
-      # stale kit, not a night's worth of rebuilds.
       fail-fast: false
-      # Every leg signs in to Docker Hub, and a wide run fires dozens of those
-      # within a minute from one account, which Hub throttles. The `kit` and
-      # `kit-on-shell` matrices run at the same time and each has its own cap.
-      max-parallel: 4
+      max-parallel: 1
       matrix:
-        kit: ${{ fromJson(needs.detect-changes.outputs.kits-on-shell) }}
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/publish-one-kit.yml
+        include: ${{ fromJson(needs.detect-changes.outputs.on-shell-waves) }}
+    name: kit-on-shell-${{ matrix.wave }}
+    uses: ./.github/workflows/publish-kits.yml
     secrets: inherit
     with:
-      kit: ${{ matrix.kit }}
+      kits: ${{ matrix.kits }}
       no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}
 
-  # These kits do not build on the base, so they run as soon as the version
-  # gate passes and a base failure does not touch them.
+  # THE LANE OF EVERY OTHER KIT. These kits do not build on the base, so the
+  # first wave runs as soon as the version gate passes and a base failure does
+  # not touch them. It runs side by side with the lane above.
   kit:
     needs: [detect-changes, verify-versions]
-    if: >-
-      needs.detect-changes.outputs.kits != '[]' &&
-      needs.detect-changes.outputs.kits != 'null' &&
-      needs.detect-changes.outputs.kits != ''
+    if: ${{ !cancelled() && needs.verify-versions.result == 'success' && needs.detect-changes.outputs.wave-count != '0' }}
     strategy:
       fail-fast: false
-      # Independent of `kit-on-shell`'s cap; see there for why it is capped.
-      max-parallel: 10
+      max-parallel: 1
       matrix:
-        kit: ${{ fromJson(needs.detect-changes.outputs.kits) }}
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/publish-one-kit.yml
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: kit-${{ matrix.wave }}
+    uses: ./.github/workflows/publish-kits.yml
     secrets: inherit
     with:
-      kit: ${{ matrix.kit }}
+      kits: ${{ matrix.kits }}
       no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.no-cache }}

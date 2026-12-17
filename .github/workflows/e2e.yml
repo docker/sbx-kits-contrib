@@ -5,12 +5,31 @@ name: Kit e2e
 # `./scripts/test-kit-e2e.sh <kit>` across the caller-supplied kit matrix.
 #
 # The whole point of parametrizing `channel` here — instead of hardcoding a
-# version — is that tck.yml calls this twice:
+# version — is that tck.yml calls this with more than one:
 #   * channel: rc       → the latest sbx-releases prerelease tagged "*-rcN"
 #                         (gates the PR via the `e2e` job)
-#   * channel: nightly  → the rolling nightly build (informational only)
+#   * channel: nightly  → the rolling nightly build (informational only, in
+#                         scheduled and manual runs)
 # so kits are exercised both against the build closest to shipping and against
 # what sbx will ship next, without nightly ever blocking a merge.
+#
+# `backend` chooses what the sandboxes run on. `default` leaves it to the sbx
+# build. `classic` pins the classic backend, because the nightly can turn the
+# Runtime backend on by itself and that one does not yet serve everything the
+# kits use; see the "Pin the classic backend" step below. `runtime` turns the
+# Runtime backend on and proves it is on. tck.yml runs the nightly once with
+# each of the last two.
+#
+# ONE CALL IS ONE WAVE. tck.yml cuts its kit list into waves of at most 10
+# (scripts/kit-waves.sh) and calls this workflow once per wave, one wave after
+# another, so the matrix below never creates more than 10 jobs. That is also
+# what keeps a full-kit run inside what Docker Hub allows one account; see the
+# comment on the matrix.
+#
+# The sbx build itself comes from the caller: prepare-sbx.yml resolves the
+# channel and downloads sbx once per lane, and every wave of that lane gets the
+# same artifact through `sbx-artifact-id`. So all the kits of a lane test one
+# sbx build.
 #
 # `channel: release` is still accepted and still resolves, but tck.yml no longer
 # calls it: the stable line predates kit v3 and cannot load these kits at all. See
@@ -42,6 +61,15 @@ on:
         description: sbx build channel to test against — "rc", "nightly", or "release".
         required: true
         type: string
+      backend:
+        description: Backend the sandboxes run on — "default", "classic", or "runtime".
+        required: false
+        type: string
+        default: default
+      sbx-artifact-id:
+        description: Artifact with the sbx build to test, from prepare-sbx.yml.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -50,53 +78,7 @@ env:
   APP_NAME: sbx-kits-contrib-tck
 
 jobs:
-  prepare-sbx:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Downloaded ONCE here and shared with the kit matrix as an artifact, rather
-      # than having every matrix leg fetch the same release asset again.
-      #
-      # The channel → version lookup is scripts/install-sbx.sh's `--resolve`, so
-      # there is exactly one definition of what "rc" means and a developer
-      # installing sbx by hand gets the same build CI tested. This job cannot just
-      # run install-sbx.sh outright: that installs, and what is wanted here is the
-      # tarball itself, to hand to the matrix.
-      - name: Download sbx (${{ inputs.channel }})
-        env:
-          CHANNEL: ${{ inputs.channel }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION=$(./scripts/install-sbx.sh --resolve "$CHANNEL")
-          if [ -z "$VERSION" ]; then
-            echo "::error::No sbx version found for ${CHANNEL}"
-            exit 1
-          fi
-          echo "Using sbx ${CHANNEL}: ${VERSION}"
-          mkdir -p "${RUNNER_TEMP}/sbx-package"
-          curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://github.com/docker/sbx-releases/releases/download/${VERSION}/DockerSandboxes-linux.tar.gz" \
-            -o "${RUNNER_TEMP}/sbx-package/DockerSandboxes-linux.tar.gz"
-          tar tzf "${RUNNER_TEMP}/sbx-package/DockerSandboxes-linux.tar.gz" > /dev/null
-          printf '%s\n' "$VERSION" > "${RUNNER_TEMP}/sbx-package/version"
-
-      - name: Share sbx with kit matrix
-        id: upload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: sbx-${{ inputs.channel }}-linux-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sbx-package/
-          retention-days: 30
-          compression-level: 0
-          if-no-files-found: error
-
   test-kit-e2e:
-    needs: prepare-sbx
     # End-to-end test: install sbx for the requested channel, authenticate against
     # Docker Hub non-interactively, and compose the kit into a real sandbox. The
     # caller guards this against fork PRs (Docker Hub secrets are not exposed
@@ -104,8 +86,10 @@ jobs:
     strategy:
       fail-fast: false
       # Hub throttles this shared account's login and managed-settings requests.
-      # Match main's cap so a full-kit run can still read its organization policy.
-      max-parallel: 10
+      # The caller sends at most 10 kits per call and one call of a lane at a
+      # time, which keeps a full-kit run able to read its organization policy.
+      # There is no cap on the matrix itself: a cap creates every job at once
+      # and holds the ones over it, and a held job counts as waiting.
       matrix:
         kit: ${{ fromJson(inputs.kits) }}
     runs-on: ubuntu-latest
@@ -130,7 +114,7 @@ jobs:
       # unqualified `docker buildx build` above resolves to one that can. It is
       # the same step, at the same pin, that tck.yml already runs before its own
       # kit builds; e2e.yml never had it, and because this workflow had never
-      # run on the v3 branch, nothing had reported it.
+      # run against v3 kits, nothing had reported it.
       #
       # No setup-qemu beside it: `sbx` builds without `--platform`, so every
       # build here is native and nothing is emulated.
@@ -150,6 +134,15 @@ jobs:
               }
             }
 
+      # Pulls below (the buildx builder image, base images) use the project's
+      # read-only Hub account, not the sign-in the runner comes with. A fork
+      # has no secrets; the script then does nothing.
+      - name: Sign in to Docker Hub for pulls
+        env:
+          HUB_USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_READ_PAT }}
+        run: ./scripts/hub-pull-login.sh
+
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v3.11.1
 
       - name: Enable KVM access
@@ -161,7 +154,7 @@ jobs:
       - name: Download prepared sbx
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.prepare-sbx.outputs.artifact-id }}
+          artifact-ids: ${{ inputs.sbx-artifact-id }}
           path: ${{ runner.temp }}/sbx-package
           merge-multiple: true
 
@@ -207,6 +200,36 @@ jobs:
             echo "login failed (attempt $n), retrying in ${delay}s" >&2
             sleep "$delay"
           done
+
+      # The nightly can turn the Runtime backend on by itself. That backend does
+      # not yet serve everything the kits use: install-phase network rules on a
+      # mixin, file modes, and host workloads. Sandbox creation fails there for
+      # those kits, so the nightly leg would stop testing them. This step pins
+      # the classic backend instead, for the lane that asks for it with
+      # `backend: classic`. Remove it once the Runtime backend supports them.
+      #
+      # It runs after the sign-in on purpose. `settings set` talks to the
+      # daemon, and this is the first command here that starts one. The backend
+      # is chosen when the daemon starts, so the restart is what applies the pin.
+      # No `|| true`: a build that refuses the setting must fail here, loudly.
+      - name: Pin the classic backend (nightly)
+        if: inputs.backend == 'classic'
+        run: |
+          set -euo pipefail
+          sbx --app-name "$APP_NAME" settings set feature.runtime-backend false
+          sbx --app-name "$APP_NAME" daemon restart
+
+      # The other nightly lane: the same kits on the Runtime backend, so what
+      # it does not serve yet shows up as red kits in a lane that gates nothing,
+      # and stops showing up the day it does. After the sign-in, for the reason
+      # given above. The script turns the backend on, restarts the daemon, and
+      # then requires the daemon's own diagnosis to name the Runtime backend:
+      # a build that takes the setting and still starts the classic backend
+      # must fail here ("backend not proven"), not report classic results under
+      # this lane's name.
+      - name: Turn on the Runtime backend
+        if: inputs.backend == 'runtime'
+        run: ./scripts/sbx-runtime-backend.sh
 
       # matrix.kit comes from directory names in the PR's own checkout, so it is
       # passed via env rather than interpolated into the script text: a directory

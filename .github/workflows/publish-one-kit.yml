@@ -6,9 +6,10 @@ name: Publish one kit
 # this as a two-job matrix (publish → overview) in the caller would make every
 # kit's overview wait for every kit's build — and because `needs` is evaluated
 # per JOB rather than per leg, a single failing build would skip the overview
-# sync for every kit. Called once per kit from build-and-publish-kits.yml, each
-# invocation is its own job graph: kits run end to end in parallel and fail
-# independently.
+# sync for every kit. publish-kits.yml calls this once per kit of a wave
+# (build-and-publish-kits.yml runs one wave of at most 10 kits after another),
+# and each invocation is its own job graph: the kits of a wave run end to end
+# in parallel and fail independently.
 #
 # A v3 kit is one image built from one descriptor, so publishing is one buildx
 # invocation. The frontend named on the descriptor's first line validates the
@@ -32,14 +33,6 @@ on:
         description: Kit directory at the repo root, e.g. "claude".
         required: true
         type: string
-      move-latest:
-        description: |
-          Also tag the rolling tag. True for the continuous path; a release
-          leaves it alone, because a `<kit>/vX.Y.Z` tag can sit on a commit
-          that is not main's tip and publishing `latest` from one would move
-          it backward. See scripts/publish-kit.sh.
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -84,6 +77,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: docker/setup-qemu-action@1f40c72289eff860ee54a304f1438e3cff362e0a # v4.3.0
+
+      # Pulls below (the buildx builder image, base images) use the project's
+      # read-only Hub account, not the sign-in the runner comes with. A fork
+      # has no secrets; the script then does nothing.
+      - name: Sign in to Docker Hub for pulls
+        env:
+          HUB_USERNAME: ${{ vars.DOCKERPUBLICBOT_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERPUBLICBOT_READ_PAT }}
+        run: ./scripts/hub-pull-login.sh
 
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
@@ -171,7 +173,6 @@ jobs:
           NO_CACHE: ${{ (github.event_name == 'schedule' || inputs.no-cache) && '1' || '' }}
           CACHE_FROM: type=gha,scope=${{ inputs.kit }}
           CACHE_TO: type=gha,mode=max,scope=${{ inputs.kit }}
-          MOVE_LATEST: ${{ inputs.move-latest }}
 
       - name: Explain a dry run
         if: env.DRY_RUN != ''
@@ -193,6 +194,9 @@ jobs:
   # Gives a repository that has just received its first push a Hub page without
   # waiting for the next docs edit. The docs trigger in hub-overview.yml remains
   # the primary one — the page tracks the default branch, not this run.
+  #
+  # Calls the sync itself, hub-overview-kits.yml, with this one kit.
+  # hub-overview.yml is the docs trigger, and it syncs every kit.
   overview:
     needs: publish
     # `!cancelled()` overrides GitHub's implicit `&& success()`, and the
@@ -203,7 +207,7 @@ jobs:
     if: "!cancelled() && needs.publish.result == 'success'"
     permissions:
       contents: read
-    uses: ./.github/workflows/hub-overview.yml
+    uses: ./.github/workflows/hub-overview-kits.yml
     secrets: inherit
     with:
-      kit: ${{ inputs.kit }}
+      kits: '["${{ inputs.kit }}"]'

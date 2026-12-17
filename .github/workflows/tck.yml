@@ -4,19 +4,16 @@ name: Kit TCK
 #
 # Two layers, and the split is the whole design:
 #
-#   test-kit    Builds each changed kit into an OCI layout and judges that
+#   conformance-*   Builds each changed kit into an OCI layout and judges that
 #               artifact with `kit-tck`, the conformance suite that ships with
-#               the specification. Conformance in v3 is a property of the
-#               published artifact — its annotations, layers, staged sources and
-#               image config — so it can only be checked on something built. The
-#               layout form needs no registry and no push, which is what makes it
-#               runnable on a PR.
+#               the specification. The per-kit job lives in conformance.yml,
+#               which says why conformance needs something built.
 #
 #   e2e-*       Composes each changed kit into a real sandbox with a real `sbx`,
 #               under a deny-all default network policy. This is the only layer
 #               that can tell you the kit RUNS: that a lifecycle hook works on the
 #               base it composes onto, and that the hosts the kit declares are the
-#               hosts it actually reaches.
+#               hosts it actually reaches. The per-kit job lives in e2e.yml.
 #
 # There is deliberately NO separate descriptor-validation job. The kit frontend
 # validates the descriptor during the build and fails the build on a bad one, so
@@ -26,20 +23,93 @@ name: Kit TCK
 # kits migrated FROM — and are kept as documentation of it. They are no longer run
 # per kit, because no kit is v2 any more; only their own self-tests still run, in
 # test-tck below.
+#
+# WAVES
+#
+# detect-changes sorts the kits to test and cuts them into waves of at most 10
+# (scripts/kit-waves.sh). Each lane is ONE job: a matrix with one leg per wave,
+# where a leg calls the lane's reusable workflow and that workflow holds the
+# per-kit jobs. `max-parallel: 1` runs the legs one at a time, and
+# `fail-fast: false` lets the waves after a failed kit run. The legs are named
+# after their wave, `conformance-1`, `conformance-2` and so on.
+#
+# What this relies on, and what the first run has to confirm: a leg calls a
+# workflow and needs no runner of its own, so GitHub is expected to create the
+# per-kit jobs of a wave only when that wave's call starts. Then no per-kit job
+# is created and held. A cap on a matrix of per-kit jobs did the opposite: it
+# created a job per kit up front and held all but the cap, and a held job
+# counts as waiting from the start of the run.
+#
+# How to check it, on a run over more than 10 kits: list the run's jobs
+# (`gh api --paginate repos/<owner>/<repo>/actions/runs/<run id>/jobs`) and
+# compare `created_at` with `started_at` on the per-kit jobs of wave 2 and
+# later. Seconds apart is the expectation. If `created_at` is close to the
+# start of the run instead, the jobs were held, and this design has to change.
+#
+# The size of a wave is set in scripts/kit-waves.sh and nowhere else. A matrix
+# holds 256 legs at most, so the script fails past 256 waves.
+#
+# WHAT RUNS WHEN
+#
+#   pull_request, merge_group, push to main
+#       The kits the change touches, or every kit when it touches scripts/ or
+#       these workflows. Two lanes, side by side: conformance, and e2e on the
+#       sbx rc. Both gate: `conformance` and `e2e` are the required checks.
+#
+#   schedule, workflow_dispatch
+#       Every kit, or the kits a manual run names. The two gating lanes first.
+#       After their last wave, the two nightly lanes side by side: e2e on the
+#       sbx nightly, once on the classic backend and once on the Runtime
+#       backend. Neither nightly lane gates anything.
 
 on:
   push:
-    branches: [main, v3]
+    branches: [main]
   pull_request:
+  merge_group:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      kits:
+        description: Kits to test, separated by spaces or commas. Empty tests every kit.
+        required: false
+        type: string
 
 permissions:
   contents: read
+
+# A new push to a pull request supersedes the run still going for the previous
+# one, so cancel it instead of letting its jobs hold runners. A run can fan out
+# to every kit (a change to a workflow or to scripts/ tests the full set), so a
+# superseded run is a lot of wasted jobs.
+#
+# Pushes to main and merge queue runs are keyed by commit SHA and are never
+# cancelled: every commit still gets its own full run. Two of them share a
+# group only when they are for the same commit. The merge queue lands the
+# commit it tested, so the push run for that commit can find the queue's run
+# still going, and then it waits for it to end.
+#
+# Scheduled and manual runs share the one group `kits-sweep`, because one of
+# them can test every kit and two side by side would double the jobs in
+# flight. A running one is never cancelled, and one more waits behind it.
+# GitHub keeps a single waiting run per group, though: a third run takes the
+# place of the one that waits, and that one is cancelled without having tested
+# anything.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'kits-sweep'
+    || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   detect-changes:
     runs-on: ubuntu-latest
     outputs:
-      kits: ${{ steps.collect.outputs.kits }}
+      # The kits to test, cut into waves: the matrix every lane below runs
+      # over, and how many waves it holds (0 when there is no kit to test).
+      waves: ${{ steps.waves.outputs.waves }}
+      wave-count: ${{ steps.waves.outputs.wave-count }}
       tck-changed: ${{ steps.filter.outputs.tck }}
       spec-changed: ${{ steps.filter.outputs.spec }}
       scripts-changed: ${{ steps.filter.outputs.scripts }}
@@ -50,6 +120,7 @@ jobs:
 
       - name: Resolve filter base
         id: filter-base
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         # What the path filters below compare against.
         #
         # On `pull_request`, actions/checkout checks out refs/pull/N/merge,
@@ -80,7 +151,8 @@ jobs:
         # PUSHED (`isBaseSameAsHead`, src/main.ts at the pinned commit); left
         # empty it falls back to the repository's DEFAULT branch instead, and
         # on any other branch that is a `main...<branch>` diff of everything
-        # the branch has ever added. On `v3` that matched the shared filters,
+        # the branch has ever added. While these kits lived on a `v3` branch,
+        # before it became `main`, that matched the shared filters,
         # so every push rebuilt every kit whatever it touched. On `main` the
         # fallback happens to equal the ref being pushed, which is why the
         # empty value looked correct.
@@ -88,6 +160,11 @@ jobs:
         # Naming a branch here is not the racing base rejected above: the match
         # makes the base endpoint `github.event.before`, a SHA fixed by the
         # triggering push, leaving the name as the diff's head endpoint only.
+        #
+        # On `merge_group` it is left empty as well, and there the action's own
+        # default is the right one: it takes both ends of the diff from the
+        # event, `merge_group.base_sha` and `merge_group.head_sha` (src/main.ts
+        # at the pinned commit), which is what the queue is about to merge.
         env:
           # By env, not inline: a refname expanded into a `run:` body is shell.
           # `github.event_name` below is a closed enum, hence inline.
@@ -110,6 +187,7 @@ jobs:
 
       - name: Generate filters
         id: filter-setup
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: |
           filters=""
           # Add a filter for each kit directory. discover-kits.sh is the
@@ -131,7 +209,7 @@ jobs:
           done <<< "$discovered"
           # Shared packages and scripts get their own filters.
           filters=$(printf '%s\ntck: "tck/**"\nspec: "spec/**"\nscripts: "scripts/**"' "$filters")
-          filters=$(printf '%s\nworkflows: [".github/workflows/e2e.yml", ".github/workflows/tck.yml"]' "$filters")
+          filters=$(printf '%s\nworkflows: [".github/workflows/conformance.yml", ".github/workflows/e2e.yml", ".github/workflows/prepare-sbx.yml", ".github/workflows/tck.yml"]' "$filters")
 
           {
             echo "filters<<EOF"
@@ -141,6 +219,7 @@ jobs:
 
       - name: Filter changes
         id: filter
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@7b450fff21473bca461d4b92ce414b9d0420d706 # v4.0.2
         with:
           filters: ${{ steps.filter-setup.outputs.filters }}
@@ -149,7 +228,8 @@ jobs:
           token: ""
           # The merge ref's first parent on `pull_request`, the pushed branch
           # on `push`; see "Resolve filter base" above for why the action's own
-          # default is wrong in each case. On `pull_request` the action logs
+          # default is wrong in each case, and right on `merge_group`, where
+          # this is empty. On `pull_request` the action logs
           # "'base' input parameter is ignored when action is triggered by pull
           # request event" at this point. That warning does not apply to this
           # configuration: with `token: ""` it takes the local-git path, which
@@ -159,6 +239,7 @@ jobs:
 
       - name: Collect kits to test
         id: collect
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: |
           # A change to the scripts both layers drive, or to the workflows around
           # them, changes how EVERY kit is judged — so those run the full set.
@@ -191,190 +272,79 @@ jobs:
           echo "kits=${kits:-[]}" >> "$GITHUB_OUTPUT"
           echo "Detected kits to test: $kits"
 
-  test-kit:
-    needs: detect-changes
-    if: >-
-      needs.detect-changes.outputs.kits != '[]' &&
-      needs.detect-changes.outputs.kits != 'null' &&
-      needs.detect-changes.outputs.kits != ''
+      # A scheduled or manual run tests kits whether or not they changed, so it
+      # skips the four steps above. The kit list of a manual run is typed by
+      # hand: it is passed by env and checked against the kits that exist.
+      - name: List the kits of a full sweep
+        id: sweep
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          KITS: ${{ inputs.kits }}
+        run: ./scripts/sweep-kits.sh
+
+      # Cuts the list into waves of at most 10 kits: `waves`, one matrix entry
+      # per wave, and `wave-count`. See WAVES at the top.
+      - name: Slice the kits into waves
+        id: waves
+        env:
+          KITS: ${{ steps.sweep.outputs.kits || steps.collect.outputs.kits }}
+        run: ./scripts/kit-waves.sh
+
+  # THE CONFORMANCE LANE: one leg per wave, each a call of conformance.yml.
+  #
+  # Every lane job in this file has the same parts:
+  #
+  #   needs    detect-changes, for the waves.
+  #   if       `!cancelled()`, so that what a needed job did is judged here by
+  #            hand; detect-changes succeeded, so there is a kit list at all;
+  #            and there is a wave (a matrix over no wave is an error, not a
+  #            no-op).
+  #   strategy one leg per wave, one at a time, and a failed wave does not
+  #            stop the ones after it. See WAVES at the top.
+  #   name     the lane and the wave, so the check of a kit reads
+  #            `conformance-3 / test-kit (goose)`.
+  #   uses     the lane's reusable workflow, where the per-kit job lives.
+  #   with     the wave's kits.
+  #   secrets  only where the lane signs in somewhere.
+  #
+  # The job is `conformance-waves` because `conformance` is the gate below.
+  conformance-waves:
+    needs: [detect-changes]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-count != '0' }}
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        kit: ${{ fromJson(needs.detect-changes.outputs.kits) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: conformance-${{ matrix.wave }}
+    uses: ./.github/workflows/conformance.yml
+    secrets: inherit
+    with:
+      kits: ${{ matrix.kits }}
 
-      # The OCI exporter (`--output type=oci`) is not available on the default
-      # `docker` driver builder a runner comes with, so the conformance build
-      # needs a real builder instance. Same pinned action the publish workflows
-      # use.
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v3.11.1
-
-      # kit-tck ships with the specification, not with this repository, so the
-      # checks and the clauses they enforce version together.
-      #
-      # INSTALLED FROM THE RELEASE ASSET, not `go install`. The spec publishes a
-      # kit-tck binary per platform on every tag, and reaching for `go install
-      # <pkg>@latest` instead walked into two unrelated walls at once:
-      #
-      #   1. A toolchain floor. setup-go installs the version from OUR go.mod
-      #      and pins GOTOOLCHAIN=local, so the install died the moment the
-      #      spec's own floor moved past ours:
-      #        sandbox-kit-spec/v3@v3.0.0-m.8 requires go >= 1.26.8
-      #        (running go 1.26.2; GOTOOLCHAIN=local)
-      #      kit-tck is a TOOL, so the toolchain it needs is the spec's, not
-      #      this module's -- raising our own floor to satisfy it would move it
-      #      for everyone who imports us.
-      #   2. `go install pkg@version` REFUSES any module whose go.mod carries a
-      #      replace directive, and the spec gained one at v3.0.0-m.7
-      #      (cilium/ebpf). No toolchain setting gets past that, so the Go path
-      #      was a dead end from m.7 onward however it was configured.
-      #
-      # The published binary has neither problem, needs no Go at all (which is
-      # why the setup-go step that stood here is gone -- nothing else in this
-      # job uses Go), and is checksum-verified below.
-      - name: Install kit-tck
-        if: >-
-          github.event_name == 'push' ||
-          github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          repo=docker/sandbox-kit-spec
-
-          # Newest v3 release, PRERELEASES INCLUDED. The v3 line is a milestone
-          # series and nothing in it is flagged "latest", so `gh release
-          # download` with no tag (which implies --latest) resolves to nothing.
-          # Taking the newest entry keeps the "track the spec" intent the
-          # `@latest` install had: kit-tck gains checks as the specification
-          # does, and pinning here would quietly stop enforcing new clauses.
-          #
-          # --exclude-drafts, and the v3 filter rather than a bare --limit 1:
-          # the newest release overall is not necessarily one this consumes. A
-          # draft, or a tag from another series, would resolve here and then
-          # match no asset below.
-          #
-          # The listing is run on its own line rather than inside the
-          # assignment because `tag=$(gh …)` under `set -e` aborts the step on
-          # a non-zero exit, so an auth failure would die with no diagnostic at
-          # all -- which is the one thing the `go install` block this replaced
-          # did tell you. Empty output and a failed call are different
-          # answers and are reported as such.
-          # The listing is retried for the same reason as the download below:
-          # the GitHub API fails transiently often enough across the matrix.
-          n=0
-          until releases=$(gh release list --repo "$repo" --exclude-drafts \
-                             --limit 20 --json tagName 2>&1); do
-            n=$((n + 1))
-            if [ "$n" -ge 4 ]; then
-              echo "::error::Could not list releases in ${repo} after ${n} attempts." \
-                   "Either the API is failing or this runner's token cannot read it." \
-                   "gh said: ${releases}"
-              exit 1
-            fi
-            echo "release listing failed (attempt $n), retrying in $((n * 15))s" >&2
-            sleep $((n * 15))
-          done
-          tag=$(printf '%s' "$releases" | jq -r '[.[].tagName | select(startswith("v3."))][0] // ""')
-          if [ -z "$tag" ]; then
-            echo "::error::${repo} is readable but publishes no v3.* release," \
-                 "so there is no kit-tck build to install."
-            exit 1
-          fi
-
-          case "$(uname -m)" in
-            x86_64)        arch=amd64 ;;
-            aarch64|arm64) arch=arm64 ;;
-            *) echo "::error::unsupported runner arch $(uname -m)"; exit 1 ;;
-          esac
-          asset="kit-tck_${tag#v}_linux_${arch}.tar.gz"
-
-          dir="${RUNNER_TEMP}/kit-tck"
-          mkdir -p "$dir"
-          # The GitHub API answers 5xx often enough across a 98-job matrix to
-          # red a run on its own, so the download retries before giving up.
-          n=0
-          until gh release download "$tag" --repo "$repo" \
-                  --pattern "$asset" --pattern checksums.txt --dir "$dir" --clobber; do
-            n=$((n + 1))
-            if [ "$n" -ge 4 ]; then
-              echo "::error::could not download ${asset} from ${tag} after ${n} attempts." \
-                   "Either the API is failing (see above) or the release was just cut" \
-                   "and its archives are still uploading; re-run shortly."
-              exit 1
-            fi
-            echo "download failed (attempt $n), retrying in $((n * 15))s" >&2
-            sleep $((n * 15))
-          done
-
-          # --ignore-missing: checksums.txt covers every platform's asset and we
-          # downloaded one. Without it sha256sum fails on the absent entries.
-          ( cd "$dir" && sha256sum --ignore-missing --check checksums.txt )
-
-          tar xzf "${dir}/${asset}" -C "$dir" kit-tck
-          echo "$dir" >> "$GITHUB_PATH"
-          # Recording the version it resolved to makes a check that appeared
-          # between two runs explainable from the log.
-          "${dir}/kit-tck" version
-      # matrix.kit comes from directory names in the PR's own checkout
-      # (discover-kits.sh); passed via env rather than interpolated into the
-      # script text so a directory name containing shell metacharacters can't
-      # inject commands.
-      - name: Conformance-check ${{ matrix.kit }}
-        if: >-
-          github.event_name == 'push' ||
-          github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          KIT: ${{ matrix.kit }}
-        # Invoke the same wrapper kit authors use locally so CI and the local
-        # workflow stay 1:1. `-v` lists the checks that passed, so the log records
-        # what was actually enforced rather than only a count.
-        #
-        # A WARNED check is not a failure and the script does not treat it as one.
-        # A multi-node builder merges per-node results into a fresh index, which
-        # drops the kit annotations from the index level; SPEC-v3 §9.3 says
-        # consumers fall back to the platform manifest, which still carries them.
-        # Expect that warning here whenever the builder has more than one node.
-        run: ./scripts/test-kit.sh "$KIT" -v
-
-      # A fork PR's token cannot read the private spec repository, so kit-tck
-      # cannot be installed there and full conformance cannot run. Rather than
-      # leave a fork with no feedback at all, build the descriptor and throw the
-      # result away: the frontend validates during the build and fails it, so this
-      # still catches every invalid descriptor — just not the artifact-shape
-      # checks. If docker/sandbox-kit-spec ever becomes public, delete this step
-      # and the three `if:` guards above.
-      - name: Validate descriptor for ${{ matrix.kit }} (fork PR)
-        if: >-
-          github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name != github.repository
-        env:
-          KIT: ${{ matrix.kit }}
-        run: |
-          echo "::notice::Fork PR — running descriptor validation only." \
-               "Full conformance needs kit-tck from the private spec repository."
-          ./scripts/test-kit.sh --validate-only "$KIT"
-
-  # Stable gate for branch protection. Configure the repo's required status check
-  # to be `conformance`, not the dynamic `test-kit (<kit>)` matrix legs whose names
-  # change per PR. It always runs so a required check is never left pending, and it
-  # passes when the matrix succeeded or was skipped (no kits changed).
+  # Stable gate for branch protection and the merge queue. Configure the repo's
+  # required status check to be `conformance`, not the per-kit jobs
+  # (`conformance-<n> / test-kit (<kit>)`), whose names change per run. It runs
+  # on every event and whatever happened before it, so a required check is never
+  # left pending. It fails when any wave failed or was cancelled, and passes
+  # when every wave succeeded or was skipped (no kits changed).
+  #
+  # detect-changes is among its needs on purpose: when detection fails there is
+  # no kit list, every wave is skipped, and "nothing was tested" must not read
+  # as a pass.
   conformance:
-    needs: [test-kit]
+    needs: [detect-changes, conformance-waves]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require the kit conformance matrix
-        run: |
-          result="${{ needs.test-kit.result }}"
-          echo "conformance matrix result: ${result}"
-          case "${result}" in
-            success|skipped) echo "conformance gate passed"; exit 0 ;;
-            *)               echo "conformance gate failed"; exit 1 ;;
-          esac
+      - name: Show the results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: echo "detect-changes and the conformance waves ended as ${RESULTS}"
+
+      - name: Require detection and every conformance wave
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
 
   # The v2 spec/ and tck/ packages are kept as documentation of the format these
   # kits migrated from. They are no longer driven per kit, but their own tests must
@@ -426,16 +396,16 @@ jobs:
             bash -n "$script"
           done
 
-  # End-to-end tests run against two sbx channels via the reusable e2e.yml:
+  # THE E2E LANES, one call of e2e.yml per wave. Three of them:
   #
-  #   * e2e-rc      — the latest sbx-releases prerelease ("*-rcN"). This GATES the
-  #     PR: the stable `e2e` job below requires it. It is the gate because it is
-  #     the earliest channel that understands kit v3 while still being a build
-  #     validated for a stable cut.
-  #   * e2e-nightly — the rolling nightly build, so kits are exercised against
-  #     what sbx will ship next. Informational only — its result never feeds the
-  #     `e2e` gate, so a broken nightly shows red on the PR but does NOT block
-  #     merge.
+  #   * e2e-rc-<n>: the latest sbx-releases prerelease ("*-rcN"). This GATES:
+  #     the stable `e2e` job below requires every wave of it. It is the gate
+  #     because it is the earliest channel that understands kit v3 while still
+  #     being a build validated for a stable cut.
+  #   * e2e-nightly-classic-<n> and e2e-nightly-runtime-<n>: the rolling
+  #     nightly build, so kits are exercised against what sbx will ship next,
+  #     once per backend. Scheduled and manual runs only, and informational:
+  #     their results never feed the `e2e` gate. They are further down.
   #
   # THE `release` CHANNEL IS GONE, and deliberately so. The stable line predates
   # kit v3 and cannot load these kits at all, so an e2e leg against it would fail
@@ -444,79 +414,156 @@ jobs:
   # `channel: release`; add the leg back, as the gate, the day a stable sbx ships
   # kit v3 support.
   #
-  # Both are skipped for fork PRs (Docker Hub secrets are not exposed there).
-  e2e-rc:
-    needs: detect-changes
+  # The rc lane is skipped for fork PRs (Docker Hub secrets are not exposed
+  # there). It does run in the merge queue, so a kit from a fork is still
+  # composed into a sandbox before it lands.
+
+  # sbx for the rc lane, resolved and downloaded once. Every wave below gets
+  # this one artifact.
+  prepare-sbx-rc:
+    needs: [detect-changes]
     if: >-
-      (github.event_name == 'push' ||
-       github.event.pull_request.head.repo.full_name == github.repository) &&
-      needs.detect-changes.outputs.kits != '[]' &&
-      needs.detect-changes.outputs.kits != 'null' &&
-      needs.detect-changes.outputs.kits != ''
-    uses: ./.github/workflows/e2e.yml
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    uses: ./.github/workflows/prepare-sbx.yml
     with:
-      kits: ${{ needs.detect-changes.outputs.kits }}
       channel: rc
     secrets: inherit
 
-  e2e-nightly:
-    needs: detect-changes
+  e2e-rc:
+    needs: [detect-changes, prepare-sbx-rc]
     if: >-
-      (github.event_name == 'push' ||
-       github.event.pull_request.head.repo.full_name == github.repository) &&
-      needs.detect-changes.outputs.kits != '[]' &&
-      needs.detect-changes.outputs.kits != 'null' &&
-      needs.detect-changes.outputs.kits != ''
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-rc.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: e2e-rc-${{ matrix.wave }}
     uses: ./.github/workflows/e2e.yml
     with:
-      kits: ${{ needs.detect-changes.outputs.kits }}
+      sbx-artifact-id: ${{ needs.prepare-sbx-rc.outputs.artifact-id }}
+      kits: ${{ matrix.kits }}
+      channel: rc
+    secrets: inherit
+
+  # Stable gate for branch protection and the merge queue. Configure the repo's
+  # required status check to be `e2e` (not the per-kit jobs, whose names change
+  # per run, and NOT the nightly lanes). It reflects ONLY the rc lane: it fails
+  # when any rc wave failed or was cancelled, and passes when every wave
+  # succeeded or was skipped (fork PRs / no kits changed). It runs on every
+  # event and whatever happened before it, so a required check is never left
+  # pending. detect-changes is among its needs for the reason given on
+  # `conformance`.
+  e2e:
+    needs: [detect-changes, prepare-sbx-rc, e2e-rc]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show the results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: echo "detect-changes, the sbx download and the rc e2e waves ended as ${RESULTS}"
+
+      - name: Require detection, the sbx download and every rc e2e wave
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+
+  # THE NIGHTLY LANES. Scheduled and manual runs only: a pull request, a merge
+  # group and a push run the two gating lanes and nothing else.
+  #
+  # They need both gating lanes, so they start when those are done, whatever
+  # their result, and a run is never wider than two lanes. Each of the two then
+  # walks the same waves on its own: classic pins the classic backend, as the
+  # nightly leg always did, and runtime turns the Runtime backend on and proves
+  # it is on (e2e.yml has both steps). A kit the Runtime backend refuses is red
+  # in that lane. That is accepted for now: the lane gates nothing.
+  #
+  # The price of that `needs`: GitHub re-runs a job together with the jobs that
+  # need it. So on a scheduled or manual run, re-running a failed kit of a
+  # gating lane runs both nightly lanes again, every kit of them.
+
+  # sbx for the nightly lanes, resolved and downloaded once. Every wave of both
+  # gets this one artifact.
+  prepare-sbx-nightly:
+    needs: [detect-changes, conformance-waves, e2e-rc]
+    if: >-
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/prepare-sbx.yml
+    with:
       channel: nightly
     secrets: inherit
 
-  # Stable gate for branch protection. Configure the repo's required status check
-  # to be `e2e` (not the dynamic `e2e-rc (<kit>)` matrix legs, whose names change
-  # per PR, and NOT `e2e-nightly`). It reflects ONLY the rc leg: it fails iff rc
-  # e2e failed or was cancelled, and passes when rc succeeded or was skipped (fork
-  # PRs / no kits changed). It always runs so a required check is never left
-  # pending.
-  e2e:
-    needs: [e2e-rc]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require the rc e2e leg
-        run: |
-          result="${{ needs.e2e-rc.result }}"
-          echo "rc e2e result: ${result}"
-          case "${result}" in
-            success|skipped) echo "rc e2e gate passed"; exit 0 ;;
-            *)               echo "rc e2e gate failed"; exit 1 ;;
-          esac
+  e2e-nightly-classic:
+    needs: [detect-changes, conformance-waves, e2e-rc, prepare-sbx-nightly]
+    if: >-
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: e2e-nightly-classic-${{ matrix.wave }}
+    uses: ./.github/workflows/e2e.yml
+    with:
+      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
+      kits: ${{ matrix.kits }}
+      channel: nightly
+      backend: classic
+    secrets: inherit
 
-  # Surface the nightly leg's outcome loudly without blocking. Because
-  # e2e-nightly is informational, its red/green can be easy to miss; this
-  # job echoes the state into the run log and writes a banner to the
-  # GitHub Step Summary so the health of sbx nightly is visible at a glance.
-  # It always exits 0 — reporting the state must never affect mergeability.
-  e2e-nightly-report:
-    needs: [e2e-nightly]
-    if: always()
+  e2e-nightly-runtime:
+    needs: [detect-changes, conformance-waves, e2e-rc, prepare-sbx-nightly]
+    if: >-
+      ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.prepare-sbx-nightly.result == 'success' && needs.detect-changes.outputs.wave-count != '0' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.waves) }}
+    name: e2e-nightly-runtime-${{ matrix.wave }}
+    uses: ./.github/workflows/e2e.yml
+    with:
+      sbx-artifact-id: ${{ needs.prepare-sbx-nightly.outputs.artifact-id }}
+      kits: ${{ matrix.kits }}
+      channel: nightly
+      backend: runtime
+    secrets: inherit
+
+  # Surface each nightly lane's outcome loudly without gating on it. The lanes
+  # are informational, so their red/green is easy to miss among the wave jobs;
+  # these two jobs echo the state into the run log and write it to the GitHub
+  # Step Summary, so the health of kits on the sbx nightly is visible at a
+  # glance, per backend. They always exit 0: reporting the state must never
+  # fail a run.
+  e2e-nightly-classic-report:
+    needs: [e2e-nightly-classic]
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Report nightly e2e state
-        run: |
-          result="${{ needs.e2e-nightly.result }}"
-          echo "nightly e2e result: ${result}"
-          case "${result}" in
-            success)   emoji="✅"; msg="sbx **nightly** e2e passed — kits compose against the next sbx." ;;
-            failure)   emoji="🌙"; msg="sbx **nightly** e2e failed — informational only, does **not** block this PR. Track the sbx nightly build." ;;
-            cancelled) emoji="⚠️"; msg="sbx **nightly** e2e was cancelled." ;;
-            skipped)   emoji="⏭️"; msg="sbx **nightly** e2e was skipped (fork PR or no kits changed)." ;;
-            *)         emoji="❔"; msg="sbx **nightly** e2e ended in an unexpected state: ${result}." ;;
-          esac
-          echo "${emoji} ${msg}"
-          {
-            echo "## ${emoji} Nightly e2e (non-blocking)"
-            echo ""
-            echo "${msg}"
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Report nightly e2e state (classic backend)
+        env:
+          STATE: >-
+            ${{ contains(needs.*.result, 'cancelled') && 'was cancelled'
+            || contains(needs.*.result, 'failure') && 'failed in at least one wave'
+            || contains(needs.*.result, 'success') && 'passed'
+            || 'was skipped (no kits to test)' }}
+        run: echo "sbx **nightly** e2e on the classic backend ${STATE}. Informational, it gates nothing." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  e2e-nightly-runtime-report:
+    needs: [e2e-nightly-runtime]
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report nightly e2e state (Runtime backend)
+        env:
+          STATE: >-
+            ${{ contains(needs.*.result, 'cancelled') && 'was cancelled'
+            || contains(needs.*.result, 'failure') && 'failed in at least one wave'
+            || contains(needs.*.result, 'success') && 'passed'
+            || 'was skipped (no kits to test)' }}
+        run: echo "sbx **nightly** e2e on the Runtime backend ${STATE}. Informational, it gates nothing." | tee -a "$GITHUB_STEP_SUMMARY"

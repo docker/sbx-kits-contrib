@@ -9,7 +9,7 @@ description: >-
   tool, a short prompt and a self-managed context. Sign in with ChatGPT or use
   an OpenAI or Anthropic API key; the real credentials stay on the host.
 sourceUrl: https://github.com/microsoft/FreeHand
-iconUrl: https://raw.githubusercontent.com/microsoft/FreeHand/main/desktop/build/icon.png
+iconUrl: https://raw.githubusercontent.com/microsoft/FreeHand/a00c66cddd3e558fbc97753ec94a8c0f512ac708/src/freehand/web/favicon.svg
 
 kind: workload
 

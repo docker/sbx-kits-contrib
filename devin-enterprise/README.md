@@ -18,10 +18,10 @@ CLI onto a shell workload.
 sbx run docker.io/sbx/devin-enterprise:latest --kit-arg org=acme .
 ```
 
-Or from the v3 branch:
+Or from this repo over git:
 
 ```console
-sbx run "git+https://github.com/docker/sbx-kits-contrib.git#ref=v3&dir=devin-enterprise" --kit-arg org=acme .
+sbx run "git+https://github.com/docker/sbx-kits-contrib.git#dir=devin-enterprise" --kit-arg org=acme .
 ```
 
 Or from a local checkout:

@@ -8,11 +8,10 @@
 #   scripts/kit-version.sh claude
 #   scripts/kit-version.sh --all
 #
-# One resolver, two callers that must never disagree: publish-kit.sh tags the
-# image with this, and check-release-tag.sh refuses a `<kit>/vX.Y.Z` tag that
-# names something else. Those used to be two copies of one awk snippet reading
-# a literal `version:`; in v3 the field is usually a reference, so the rule got
-# too big to keep in two places.
+# One resolver: publish-kit.sh tags the image with this, and anything else that
+# needs a kit's version asks here instead of reading `version:` itself. In v3
+# the field is usually a reference, so a literal read returns the reference and
+# not the number.
 #
 # THE RULE, in order. The first source that answers wins:
 #

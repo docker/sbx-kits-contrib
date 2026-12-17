@@ -42,8 +42,9 @@ unrelated repositories. `sbx` is not that namespace: everything in it is
 a kit, so the prefix would repeat the org name in every reference and
 carry no information.
 
-That leaves the v2 repositories, which keep their names for as long as
-they are published. They do not collide: `sbx/claude` is the v3 kit,
+That leaves the v2 repositories, which keep their names and are frozen at
+their last publish: the v2 kits live on the `v2` branch, which publishes
+nothing. They do not collide: `sbx/claude` is the v3 kit,
 `sbx/claude-kit` and `sbx/claude-image` are the v2 pair. Nothing collides
 by construction rather than by luck, because no kit directory is named
 `*-kit` or `*-image` — `scripts/discover-kits.sh` refuses one, so the two
@@ -108,8 +109,7 @@ that builds on it, after it. Its whole publish job, Hub page sync
 included, must succeed for its dependents to run. A failed `shell` skips
 those kits; kits that do not build on it are unaffected. Pull requests
 build only what changed, as dry runs, so a dependent in a pull request
-builds against the base already published. A release (`release-kit.yml`)
-does not move `latest`, so it does not rebuild dependents.
+builds against the base already published.
 
 ## What publishing derives
 
@@ -269,9 +269,18 @@ image with the new version, stamps
 `org.opencontainers.image.version`, and publishes the provide at that
 version, from the one edit.
 
-Releases do not move `latest`. `latest` follows `main`, the tip every kit
-is built against on every PR, while a version tag is a fixed point
-someone chose to pin.
+Every publish from `main` moves `latest` together with the version tag:
+both come from one build, so they resolve to the same digest. `latest`
+follows `main`, the tip every kit is built against on every PR, while a
+version tag is the point to pin. No workflow publishes a version and
+leaves `latest` alone.
+
+**Git tags publish nothing.** The tag-triggered release workflow,
+which republished one kit from a `<kit>/vX.Y.Z` tag, has been removed. The
+Docker Hub OIDC connection only trusts `refs/heads/main` (see the ruleset
+above), so a run started from a tag could not sign in to push anyway. Do
+not push a `<kit>/vX.Y.Z` tag expecting a publish: change the version on
+`main` instead.
 
 > What a version means changed with it. A v2 kit's version described the
 > *kit* — its spec, files, network policy and hooks — and said nothing
@@ -315,7 +324,8 @@ reason worth keeping: the overview changes when a README changes, and a
 README edit is not an input to the image, so it is excluded from the
 per-kit rebuild filter. A sync inside the publish job could therefore
 never run for the edit that needs it, leaving the page stale by default
-and correct by accident. The publish workflow also calls it after a
+and correct by accident. The publish workflow also runs the same sync
+(`hub-overview-kits.yml`, the per-kit job `hub-overview.yml` calls) after a
 successful push, so a repository that has just had its first push gets a
 page without waiting for the next docs edit.
 
@@ -352,7 +362,14 @@ page.
 
 The same job mirrors the descriptor's `iconUrl` to the repository logo, comparing
 against what Hub already serves and uploading only on change; `workflow_dispatch`
-with `force-logos` re-uploads everything. Logo files are not kept in this
+with `force-logos` re-uploads everything. A logo that breaks one of the script's
+rules (a PNG over 1000x1000, an SVG root without a `width` and a `height`, a URL that is gone;
+`scripts/README.md` has the full list) fails the pull request that adds it. The
+pull-request check runs for the kits the pull request builds (for every kit
+when the pull request changes `scripts/hub-logo.sh` or an overview workflow), and it
+does not ask Hub. Hub judges the image at the upload, on the default branch. There a
+refused logo, by the script or by Hub, is only a warning and the job stays
+green; a failed login or a Hub error still fails it. Logo files are not kept in this
 repository (third-party trademarks); the descriptor holds the pointer. The initial
 logos were copied from the v2 repositories by hand with the same script. See
 `scripts/hub-logo.sh`.

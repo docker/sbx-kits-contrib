@@ -75,7 +75,13 @@ For kits that have a corresponding tutorial on [docs.docker.com](https://docs.do
 
 ## Per-kit logo
 
-Set `iconUrl` in the descriptor to an image the vendor hosts (https, PNG or SVG, under 1 MiB). The overview job downloads it and uploads it to the kit's Hub repository, and re-uploads when the bytes change. Do not add logo files to the repository: they are third-party trademarks and the tree is Apache-2.0, so the only thing we store is the pointer. `DRY_RUN=true scripts/hub-logo.sh <kit>` shows what would be uploaded without logging in.
+Set `iconUrl` in the descriptor to an image the vendor hosts. It has to be an `https://` URL to a PNG or an SVG of at most 1 MiB. Docker Hub has refused logos over two more rules: a PNG larger than 1000x1000 pixels, and an SVG with no `width` and `height` on its root element. Give an SVG root both, as plain pixel numbers of at most 1000, like `width="64" height="64"`. A `viewBox` alone is not a size, and the script refuses it. The script uploads the file as it is and never changes it. Prefer a URL pinned to a tag or a commit over one on a branch, so the image cannot change under the kit.
+
+The overview job downloads the image and uploads it to the kit's Hub repository, and re-uploads when the bytes change. On a pull request the same job checks the logo without uploading it. It fails, naming the kit and the rule, when the logo breaks one of the script's own rules. They are listed in [scripts/README.md](scripts/README.md). The check runs for each kit the pull request builds, after the kit's dry-run build succeeds. A change to the kit's descriptor is enough to build it. A pull request that changes `scripts/hub-logo.sh` or an overview workflow runs the check for every kit.
+
+The pull-request check does not ask Docker Hub. Hub judges the image at the upload, which happens on the default branch only, so it can still refuse a logo that passed the pull request. On the default branch a refused logo is a warning on the job and a line in its summary, not a failure: the image is at a third-party URL and can change with no commit here.
+
+Do not add logo files to the repository: they are third-party trademarks and the tree is Apache-2.0, so the only thing we store is the pointer. `DRY_RUN=true scripts/hub-logo.sh <kit>` runs the same checks locally without logging in, and exits 3 for a logo that breaks one of them.
 
 ## Network policy: declare every domain
 

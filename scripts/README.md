@@ -81,21 +81,19 @@ Refuses a kit name ending in `-kit` or `-image`. Exit 0 usable, 1 reserved,
 ```
 
 A v3 kit publishes as `<registry>/<namespace>/<name>`, and `-kit` / `-image`
-are the v2 scheme's two names for one kit, still published from the frozen v2
-branch into the same `sbx` namespace. So `foo-kit` would resolve to
+are the v2 scheme's two names for one kit, frozen at their last publish from
+the `v2` branch, in the same `sbx` namespace. So `foo-kit` would resolve to
 `sbx/foo-kit` and overwrite the v2 artifact belonging to `foo`.
 
-The rule lives in one file because it has to hold at four moments:
-`discover-kits.sh` lists kits, `publish-kit.sh` and `kit-meta.sh` compose a
-reference from an argument, and `check-release-tag.sh` takes a name out of a
-git tag a human pushed. The last three are not fed by discovery, so a guard in
-the lister alone would not cover a hand-run `publish-kit.sh claude-kit` or a
-`claude-kit/v1.0.0` tag.
+The rule lives in one file because it has to hold at three moments:
+`discover-kits.sh` lists kits, and `publish-kit.sh` and `kit-meta.sh` compose a
+reference from an argument. The last two are not fed by discovery, so a guard
+in the lister alone would not cover a hand-run `publish-kit.sh claude-kit`.
 
 ## `kit-version.sh` — the version a kit publishes under
 
 Resolves the version that becomes the kit's image tag. One resolver, so
-`publish-kit.sh` and `check-release-tag.sh` cannot disagree about what a kit's
+`publish-kit.sh` and anything else that asks cannot disagree about what a kit's
 version is.
 
 ```bash
@@ -113,7 +111,7 @@ of them cannot be published and fails loudly rather than being tagged with an
 invented number.
 
 `--all` exits non-zero if any kit is unresolvable, which is how
-`build-and-publish-kits.yml` gates the whole matrix on it.
+`build-and-publish-kits.yml` gates every kit's publish on it.
 
 ## `publish-kit.sh` — build and push a kit
 
@@ -189,6 +187,64 @@ usage error and 1 when discovery refuses the root. Tests run with
 `go test ./scripts/...`, against fixtures in
 `scripts/testdata/kit-dependents/`.
 
+## `kit-waves.sh`: cut a kit list into waves
+
+Sorts a list of kits (`LC_ALL=C`), drops duplicates, and cuts it into waves of
+at most 10: wave 1 is the first 10 kits, wave 2 the next 10, and so on. It
+prints two lines, which also go to `$GITHUB_OUTPUT` when that is set:
+
+```console
+$ KITS='goose claude' scripts/kit-waves.sh
+waves=[{"wave":1,"kits":"[\"claude\",\"goose\"]"}]
+wave-count=1
+```
+
+`waves` is a JSON array with one entry per wave that holds a kit, made to be
+the `include` of a matrix. `kits` in an entry is a JSON array written as a
+string, so a workflow passes it on as it is to an input that takes a JSON array
+of kits. `wave-count` is the number of entries. No kit is `waves=[]` and
+`wave-count=0`.
+
+```bash
+KITS='["goose","claude"]' scripts/kit-waves.sh       # a JSON array
+KITS="$(scripts/discover-kits.sh)" scripts/kit-waves.sh   # or names split by whitespace
+```
+
+`tck.yml` runs it in `detect-changes`. Each lane is then one job: a matrix
+over `waves` with `max-parallel: 1`, where a leg calls the reusable workflow
+that holds the per-kit jobs. A leg calls a workflow and needs no runner of its
+own, so the per-kit jobs of a wave are expected to be created only when that
+wave's call starts, and a lane then never holds more than 10 of them. A single
+matrix over every kit creates all its jobs at once, and a cap on how many run
+only holds them. The comment at the top of `tck.yml` says how to check the
+expectation on a run. A matrix over no entry is an error, so a lane job checks
+`wave-count` before it reads `waves`.
+
+The wave size is the one setting, `WAVE_SIZE` at the top of the script. GitHub
+allows one matrix 256 jobs, so more than 256 waves (2,560 kits at a size of 10)
+is exit 1, with a message that says to raise `WAVE_SIZE`, and prints nothing: a
+kit must never be dropped in silence. Exit 2 is a `KITS` that starts with `[`
+but is not one JSON array of names.
+
+`build-and-publish-kits.yml` and `hub-overview.yml` cut their kit lists with it
+the same way. `kit_waves_test.go` tests the output and checks that every lane
+job of the three workflows runs its waves one at a time.
+
+## `sweep-kits.sh`: the kits a full sweep tests
+
+Prints `kits=<JSON array>` for a run that tests kits whether or not they
+changed: the scheduled run of `tck.yml`, and a manual one.
+
+```bash
+scripts/sweep-kits.sh                       # every kit
+KITS='goose, claude' scripts/sweep-kits.sh  # only these
+```
+
+With no `KITS` it is every kit `discover-kits.sh` lists. Otherwise the names,
+separated by whitespace or commas, each have to be a discovered kit. A name
+that is not one is exit 1 and names it, because the list of a manual run is
+typed by hand. `KIT_ROOT` overrides the directory scanned.
+
 ## `install-sbx.sh` — install the sbx CLI
 
 ```bash
@@ -232,6 +288,35 @@ open). A mixin is composed onto a resolved base automatically. Needs an `sbx`
 that understands v3 kits — see `install-sbx.sh` above — and Docker Hub
 credentials for the scoped daemon.
 
+## `sbx-runtime-backend.sh`: turn the Runtime backend on, and prove it
+
+```bash
+scripts/sbx-runtime-backend.sh
+```
+
+Runs `sbx settings set feature.runtime-backend true`, then `sbx daemon
+restart`, then `sbx diagnose --format json`, all scoped to `APP_NAME` as in
+`test-kit-e2e.sh`. The diagnosis has to say `backend: runtime` on its stdout,
+in any letter case, with or without the quotes JSON puts around the key and the
+value, with `backend` as the whole key and `runtime` as the whole value.
+Otherwise the script prints what the diagnosis said and fails with "backend not
+proven": a build can accept the setting and still start the classic backend,
+and results from it must not be reported as Runtime results. `e2e.yml` runs it
+for `backend: runtime`, after the Docker Hub sign-in.
+
+## `hub-pull-login.sh`: sign in to Docker Hub for pulls
+
+```bash
+HUB_USERNAME=... HUB_TOKEN=... scripts/hub-pull-login.sh
+```
+
+Signs the Docker CLI in with the project's read-only Hub account, so the pulls
+of a CI job (the buildx builder image, base images) do not depend on the
+sign-in a hosted runner comes with. CI runs it before `setup-buildx-action` in
+the conformance, e2e and publish jobs. With no username or token, as on a pull
+request from a fork, it does nothing. A failed login is retried, because Hub
+answers 429 when many jobs sign in at once.
+
 ## `hub-repo-ready.sh` — does a Hub repository hold anything?
 
 ```bash
@@ -257,14 +342,71 @@ scripts/hub-logo.sh claude                  # needs HUB_USERNAME / HUB_TOKEN
 
 Downloads the descriptor's `iconUrl` and uploads it to the kit's Hub repository
 through Hub's media endpoint. No `iconUrl` is a skip; an `iconUrl` that is the
-repository's own Hub logo URL is a skip too (nothing to mirror). Refuses an image
-that is not PNG or SVG by content, or one over `MAX_LOGO_BYTES` (1 MiB). Fetches
-what Hub serves and uploads only when the bytes differ, or when `FORCE=true`.
-The upload is the raw image body with its MIME type as `Content-Type`, which is
-the shape Hub's media endpoint accepts (a multipart form is rejected). Prints
-`source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`) and `detail=`
-for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub error, 2 a usage or kit error.
-`HUB_API` points it at a stand-in server; `hub_logo_test.go` runs it against one.
+repository's own Hub logo URL is a skip too (nothing to mirror). Fetches what
+Hub serves and uploads only when the bytes differ, or when `FORCE=true`. The
+upload is the raw image body with its MIME type as `Content-Type`, which is the
+shape Hub's media endpoint accepts (a multipart form is rejected).
+
+A logo that cannot be used is **refused**, which is a different outcome from an
+error. These are all the refusals. The first group is the script's local
+checks. They run before logging in, so a dry run reports them:
+
+- the `iconUrl` is not an `https://` URL (the scheme in any case). Nothing else is downloaded, and a
+  redirect that leaves https is not followed (that one is an error, exit 1);
+- the `iconUrl` answers 404 or 410;
+- the file is empty, or over `MAX_LOGO_BYTES` (1 MiB);
+- the file is neither PNG nor SVG by content;
+- it is a PNG without an IHDR header;
+- it is a PNG wider or taller than `MAX_LOGO_PIXELS` (1000; Docker Hub answers
+  `maximum logo size is 1000x1000`);
+- it is an SVG with NUL bytes (UTF-16, or not text);
+- it is an SVG with an entity or attribute-list declaration (the bytes
+  `<!ENTITY` or `<!ATTLIST`);
+- it is an SVG that the XML parser cannot read as UTF-8 up to its root
+  element: malformed, or cut short before the root's tag ends. Only the root
+  element is read. What follows its tag is not checked;
+- it is an SVG whose root element is not `svg`. The root may have no
+  namespace or be in the SVG namespace, under any prefix (`<svg:svg>` is
+  fine). `<SVG>` and an `<svg>` inside `<html>` are refused;
+- it is an SVG root without both a `width` and a `height` as plain pixel
+  numbers (`64`, `64px`, `25.5`), over 0 and at most `MAX_LOGO_PIXELS`. `100%`,
+  `1em` and `24pt` are refused. A `viewBox` is not a size: a root with a
+  `viewBox` and no `width` and `height` is refused (Docker Hub answers
+  `invalid svg height` for a root without a size).
+
+The last refusal is Docker Hub's, and only a real run can meet it:
+
+- Docker Hub answers the upload with 400, 413, 415 or 422. Its reason is reported.
+
+Two of the local checks repeat rules Docker Hub has refused logos over: the PNG
+pixel limit and the SVG root without a size. The others are this script's own
+rules. A logo that passes a dry run has passed the local checks. Docker Hub has
+not seen it, and can still refuse it at the upload.
+
+The file is uploaded as it was downloaded, or not at all. The script never
+resizes or rewrites a logo.
+
+The script needs `curl` and `jq`. For an SVG it also needs `python3`, standard
+library only, which reads the root element. Without `python3` an SVG logo is an
+error (exit 1), not a refusal.
+
+`ON_REFUSAL` decides what a refusal does. `fail`, the default, is exit 3: the
+pull-request leg of `hub-overview.yml` uses it, so a logo that breaks a local
+check fails the pull request that adds it. That leg runs for the kits the pull
+request builds, after their dry-run build succeeds. A pull request that changes
+this script or `hub-overview.yml` runs it for every kit. `warn`
+is exit 0 with `action=refused`: the default-branch leg uses it, so a refused
+logo does not fail an overview job whose README sync has already succeeded. Under GitHub Actions a refusal also prints an
+`::error::` or `::warning::` annotation and adds a line to the job summary, both
+naming the kit and the rule.
+
+Prints `source=`, `action=` (`uploaded`, `unchanged`, `skipped`, `dry-run`,
+`refused`) and `detail=` for `$GITHUB_OUTPUT`. Exit 1 is a transport or Hub
+error (a failed login, a 401, 403 or 5xx at the upload, a download that fails
+for any reason other than 404 or 410, no `python3` for an SVG) under either policy, 2 a usage or kit
+error, 3 a refused logo.
+`HUB_API` points it at a stand-in server; `hub_logo_test.go` runs it against one,
+over TLS, because an `iconUrl` has to be https.
 Logo files are not kept in this repository, on purpose.
 
 ## `kit-meta.sh` — Hub-facing metadata from a descriptor
@@ -287,26 +429,3 @@ A v3 kit is one image, so there is one Hub repository per kit. The
 `<kit>-image` repository are no longer emitted; `hub-overview.yml` already
 treats an absent `image-repository` as "nothing to sync", so its base-image
 steps skip cleanly.
-
-## `check-release-tag.sh` — release tag ↔ published version
-
-Validates a `<kit>/vX.Y.Z` release tag and resolves what it names. Run it
-against a tag **before** pushing it:
-
-```bash
-./scripts/check-release-tag.sh github-ssh/v1.0.0
-```
-
-It refuses a tag that is malformed, names a kit that does not exist, or names a
-version the kit does not publish. The last one is the point: the published tag
-comes from the descriptor, not from the git tag, so without this check a
-`claude/v9.9.9` tag publishes `claude:2.1.267` — a release announcing a
-version that exists nowhere but in git.
-
-It asks `kit-version.sh` rather than reading a literal `version:` itself, so it
-cannot disagree with what `publish-kit.sh` actually tags. Its diagnostics name
-where the number lives, which for most kits is an arg default rather than the
-`version:` field that references it.
-
-On success it prints `kit=` and `version=` on stdout (diagnostics go to stderr),
-which is why `release-kit.yml` can redirect it straight into `$GITHUB_OUTPUT`.

@@ -23,7 +23,7 @@ licenses:
 # local instance started with n8n's own quickstart one-liner, so the kit is
 # useful out of the box for local dev; override for n8n Cloud or a remote
 # self-hosted instance:
-#   sbx run --kit docker.io/sbx/n8n-kit:latest \
+#   sbx run --kit docker.io/sbx/n8n:latest \
 #     --kit-arg host=myorg.app.n8n.cloud \
 #     --kit-arg scheme=https \
 #     --kit-arg port=443 claude
