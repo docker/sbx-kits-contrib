@@ -1,7 +1,7 @@
 # vscode
 
-> **Experimental.** This kit depends on `--display`, which is an experimental
-> sbx feature gated behind a feature flag. See [Prerequisites](#prerequisites).
+> **Experimental.** This kit needs a display, which is an experimental sbx
+> feature. See [Prerequisites](#prerequisites).
 
 A mixin that installs [Visual Studio Code](https://code.visualstudio.com/) and
 launches it as a native window on the host desktop. The editor opens the
@@ -9,40 +9,38 @@ sandbox workspace on startup, so files you create or edit through the agent are
 immediately visible in VS Code, and edits you make in the editor are immediately
 visible to the agent.
 
-> **Alternative:** if you want browser-accessible VS Code without the `--display`
-> flag, use the [`code-server`](../code-server/) kit instead.
+> **Alternative:** if you want browser-accessible VS Code without a display,
+> use the [`code-server`](../code-server/) kit instead.
 
 ## Prerequisites
 
 This is a **v3 kit**. Use an `sbx` build that supports v3 kits and the
-experimental `--display` option. Compose it with a v3 agent kit, such as the
-published `claude` or `shell` kit. A v1/v2 kit cannot be mixed with a v3 kit.
+[`com.docker.sandbox/display@1`](https://github.com/docker/sandbox-kit-spec/blob/main/docs/spec/capabilities/com.docker.sandbox/display@1.md)
+capability. Compose it with a v3 agent kit, such as the published `claude` or
+`shell` kit. A v1/v2 kit cannot be mixed with a v3 kit.
 
-VS Code renders to the host compositor via `--display`, which requires enabling
-a feature flag:
-
-```console
-$ sbx settings set platform.allowExperimentalFeatures true
-$ sbx settings set feature.sandbox-display true
-```
+The kit declares `display@1`, so `sbx` asks you to approve a display when you
+create the sandbox. Pass `--display` to approve it up front, for example when
+there is no terminal to answer the question. The display is optional: if you
+decline it, or there is no terminal and no `--display`, the sandbox still
+starts, but without the VS Code window.
 
 ## Usage
 
 From a checkout containing this kit:
 
 ```console
-$ sbx run claude \
-    --display \
-    --kit ./vscode \
-    ~/my-project
+$ sbx run claude --kit ./vscode ~/my-project
 ```
+
+Approve the display when `sbx` asks.
 
 To load it directly from Git, replace `<commit-sha>` with the full 40-character
 SHA of a commit containing this v3 kit. The source repository must be allowed
 by your `kit.allowedSources` policy.
 
 ```console
-$ sbx run claude --display \
+$ sbx run claude \
     --kit "git+https://github.com/docker/sbx-kits-contrib.git#ref=<commit-sha>&dir=vscode" \
     ~/my-project
 ```
@@ -54,7 +52,7 @@ you passed.
 You can use any agent that accepts `--kit`:
 
 ```console
-$ sbx run shell --display --kit ./vscode ~/my-project
+$ sbx run shell --kit ./vscode ~/my-project
 ```
 
 ## Build validation
@@ -65,7 +63,8 @@ From the repository root, build the descriptor with the v3 kit frontend:
 $ ./scripts/test-kit.sh --validate-only vscode
 ```
 
-To smoke-test the editor, launch the mixin with `--display` as shown above.
+To smoke-test the editor, launch the mixin as shown above and approve the
+display.
 Confirm the VS Code window opens on the host, then save a file in the editor
 and check that it appears in the shared sandbox workspace.
 
@@ -75,14 +74,14 @@ On the first `sbx run`/`sbx create` with this kit, VS Code is downloaded and
 installed from Microsoft's apt repository inside the sandbox. Subsequent starts
 reuse the installed binary from the sandbox's persistent overlay.
 
-The v3 descriptor declares network access, agent instructions and lifecycle
-hooks as capabilities. The startup hook explicitly inherits `WORKSPACE_DIR`
+The v3 descriptor declares the display, network access, agent instructions and
+lifecycle hooks as capabilities. The startup hook explicitly inherits `WORKSPACE_DIR`
 and `PATH` so the editor opens the mounted workspace.
 
 ## How the display surface works
 
-`--display` provisions a Wayland socket inside the microVM and connects it to
-the host compositor. VS Code is started with `--ozone-platform=wayland`, so its
+Once you approve the display, `sbx` provisions a Wayland socket inside the
+microVM and shows its windows on the host. VS Code is started with `--ozone-platform=wayland`, so its
 window is a first-class Wayland surface on the host — resize, focus, and
 clipboard work as expected.
 
@@ -95,14 +94,10 @@ use different usernames at uid 1000 (e.g. `agent` in the standard
 
 **VS Code window doesn't appear**
 
-Check that you passed `--display` to `sbx run`/`sbx create` and that
-`feature.sandbox-display` is enabled:
-
-```console
-$ sbx settings get feature.sandbox-display
-```
-
-Also check that your `sbx` build supports v3 kits and `--display`.
+Check that you approved the display when you created the sandbox, or passed
+`--display`. A sandbox created without a display can't gain one later, so
+recreate it. Also check that your `sbx` build supports v3 kits and
+`display@1`.
 
 **VS Code window was closed — how to reopen it**
 
