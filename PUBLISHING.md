@@ -324,7 +324,8 @@ reason worth keeping: the overview changes when a README changes, and a
 README edit is not an input to the image, so it is excluded from the
 per-kit rebuild filter. A sync inside the publish job could therefore
 never run for the edit that needs it, leaving the page stale by default
-and correct by accident. The publish workflow also calls it after a
+and correct by accident. The publish workflow also runs the same sync
+(`hub-overview-kits.yml`, the per-kit job `hub-overview.yml` calls) after a
 successful push, so a repository that has just had its first push gets a
 page without waiting for the next docs edit.
 
@@ -365,7 +366,7 @@ with `force-logos` re-uploads everything. A logo that breaks one of the script's
 rules (a PNG over 1000x1000, an SVG root without a `width` and a `height`, a URL that is gone;
 `scripts/README.md` has the full list) fails the pull request that adds it. The
 pull-request check runs for the kits the pull request builds (for every kit
-when the pull request changes `scripts/hub-logo.sh` or the workflow), and it
+when the pull request changes `scripts/hub-logo.sh` or an overview workflow), and it
 does not ask Hub. Hub judges the image at the upload, on the default branch. There a
 refused logo, by the script or by Hub, is only a warning and the job stays
 green; a failed login or a Hub error still fails it. Logo files are not kept in this

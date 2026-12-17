@@ -276,7 +276,7 @@ repository; they are third-party trademarks. Check with
 `DRY_RUN=true scripts/hub-logo.sh <kit>`: exit 3 is a logo that breaks a rule,
 and the message names the rule.
 
-CI on the repo skips the e2e legs (`e2e-release`, `e2e-nightly`) for fork PRs (Docker Hub secrets aren't exposed to fork-triggered workflows). Run e2e locally before you ask for review:
+CI on the repo skips the e2e lane (`e2e-rc`) for fork PRs (Docker Hub secrets aren't exposed to fork-triggered workflows). Run e2e locally before you ask for review:
 
 ```bash
 cd my-kit && ../scripts/test-kit-e2e.sh
