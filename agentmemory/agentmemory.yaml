@@ -1,15 +1,22 @@
 # syntax=docker/sandbox-kit:3
 schemaVersion: "3"
 kind: mixin
-version: "0.9.35"
+version: "${{ kit.args.version }}"
 displayName: agentmemory (persistent memory)
 description: Local persistent memory for coding agents. Runs agentmemory on loopback with file-backed state and registers its MCP server for Claude Code and Codex, with no API keys, model downloads or sandbox egress.
 sourceUrl: https://github.com/rohitg00/agentmemory
-iconUrl: https://raw.githubusercontent.com/rohitg00/agentmemory/v0.9.35/assets/icon-400.png
+iconUrl: https://raw.githubusercontent.com/rohitg00/agentmemory/a466ad84def4b8831fdfed9c3f69ffd2fd6f8459/assets/icon-400.png
 licenses:
   - Apache-2.0
 
-provides: ["agentmemory@0.9.35"]
+args:
+  version:
+    default: "0.9.36"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Exact AgentMemory release compatible with the bundled iii engine
+    buildArg: AGENTMEMORY_VERSION
+
+provides: ["agentmemory@${{ kit.args.version }}"]
 
 capabilities:
   - type: com.docker.sandbox/lifecycle@1
