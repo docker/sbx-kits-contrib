@@ -5,7 +5,7 @@ version: "${{ kit.args.version }}"
 displayName: agentmemory (persistent memory)
 description: Local persistent memory for coding agents. Runs agentmemory on loopback with file-backed state and registers its MCP server for Claude Code and Codex, with no API keys, model downloads or sandbox egress.
 sourceUrl: https://github.com/rohitg00/agentmemory
-iconUrl: https://raw.githubusercontent.com/rohitg00/agentmemory/a466ad84def4b8831fdfed9c3f69ffd2fd6f8459/assets/icon.svg
+iconUrl: https://raw.githubusercontent.com/rohitg00/agentmemory/a466ad84def4b8831fdfed9c3f69ffd2fd6f8459/assets/icon-400.png
 licenses:
   - Apache-2.0
 
