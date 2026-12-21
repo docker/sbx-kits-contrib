@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+root=${0%/*}/../lib/tavily
+cli=$root/node_modules/@tavily/cli/dist/cli.js
+export LD_LIBRARY_PATH="$root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export NO_UPDATE_NOTIFIER=1 NODE_USE_ENV_PROXY=1 NODE_USE_SYSTEM_CA=1
+export TAVILY_API_BASE_URL=https://api.tavily.com
+# Use one proxy agent. Node 24 reads the workload's standard proxy settings.
+unset TAVILY_HTTPS_PROXY TAVILY_HTTP_PROXY
+
+exec "$root/node" "$cli" "$@"
