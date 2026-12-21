@@ -1,0 +1,7 @@
+{
+  "name": "tavily-sandbox-kit",
+  "private": true,
+  "dependencies": {
+    "@tavily/cli": "1.0.2"
+  }
+}
