@@ -34,7 +34,7 @@ The kit works on any Linux amd64 or arm64 base. It ships its own Node.js, so the
 
 ## Choose a version
 
-The kit installs AgentMemory `0.9.36` by default. To select another published release when creating a sandbox, pass the exact version to the mixin. For example, to reproduce a run with `0.9.35` from a local checkout:
+The kit installs AgentMemory `0.9.40` by default. To select another published release when creating a sandbox, pass the exact version to the mixin. For example, to reproduce a run with `0.9.35` from a local checkout:
 
 ```console
 sbx run --name memory-pinned claude --kit ./agentmemory --kit-arg agentmemory.version=0.9.35 .
