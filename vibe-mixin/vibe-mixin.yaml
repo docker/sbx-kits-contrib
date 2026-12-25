@@ -48,7 +48,7 @@ args:
   #
   # HOW THE DEFAULT WAS ESTABLISHED, and how to bump it: `info.version` of
   # https://pypi.org/pypi/mistral-vibe/json, the same PyPI project the recipe
-  # installs from. 2.25.5 at the time of writing.
+  # installs from. 2.25.8 at the time of writing.
   #
   # WHY PINNED rather than left floating: an unversioned provide takes the
   # descriptor's `version:` as its version at resolution, so `provides:
@@ -60,7 +60,7 @@ args:
   # resolving one against the other's requires must see the same release.
   # Nothing enforces it across kit directories -- bump both together.
   version:
-    default: "2.25.5"
+    default: "2.25.8"
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
     description: Mistral Vibe release to install
     buildArg: VIBE_VERSION
