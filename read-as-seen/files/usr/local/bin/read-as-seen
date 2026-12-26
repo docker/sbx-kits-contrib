@@ -1,0 +1,29 @@
+#!/bin/sh
+# Runs the reader in a root filesystem of its own: no network, no home, no
+# environment, no capabilities, and one file from outside, read-only.
+set -eu
+R=/opt/read-as-seen/root
+file='' save='' pass=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --save-withheld) save=${2:?--save-withheld needs a file name}; shift 2 ;;
+    --json) pass="$pass --json"; shift ;;
+    -h|--help) echo "usage: read-as-seen [--json] [--save-withheld FILE] file.pdf"; exit 0 ;;
+    --) shift; file=${1:-}; break ;;
+    -*) echo "read-as-seen: unknown option $1" >&2; exit 2 ;;
+    *) file=$1; shift ;;
+  esac
+done
+[ -n "$file" ] || { echo "usage: read-as-seen [--json] [--save-withheld FILE] file.pdf" >&2; exit 2; }
+[ -f "$file" ] || { echo "read-as-seen: no such file: $file" >&2; exit 2; }
+if [ -n "$save" ]; then exec 3>"$save"; pass="$pass --save-withheld /dev/fd/3"; else exec 3>/dev/null; fi
+exec 4<"$file"
+LD=$(ls $R/lib/ld-linux-*.so.* $R/lib64/ld-linux-*.so.* 2>/dev/null | head -n1)
+LIB=$(echo $R/usr/lib/*-linux-gnu)
+# shellcheck disable=SC2086
+exec timeout 300 "$LD" --library-path "$LIB" "$R/usr/bin/bwrap" \
+  --unshare-all --die-with-parent --new-session --clearenv --cap-drop ALL \
+  --ro-bind "$R" / --proc /proc --dev /dev --tmpfs /tmp --chdir /tmp \
+  --ro-bind-data 4 /tmp/in \
+  --setenv PATH /usr/bin:/bin --setenv LC_ALL C.UTF-8 --setenv OMP_THREAD_LIMIT 1 \
+  /opt/venv/bin/python -I /opt/read_as_seen.py $pass /tmp/in
