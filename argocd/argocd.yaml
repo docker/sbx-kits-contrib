@@ -1,0 +1,105 @@
+# syntax=docker/sandbox-kit:3
+# Docker Sandboxes kit: the Argo CD CLI, authenticated against one Argo CD
+# server through the sandbox proxy. Usage and design notes: see README.md.
+schemaVersion: "3"
+kind: mixin
+version: "${{ kit.args.version }}"
+displayName: Argo CD CLI
+description: Installs the Argo CD CLI (argocd) and wires an Argo CD API token into the sandbox proxy, so agents can inspect, diff and sync applications on your server. The token stays on the host.
+sourceUrl: https://github.com/argoproj/argo-cd
+iconUrl: https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/docs/assets/logo.png
+licenses:
+  - Apache-2.0
+
+args:
+  host:
+    # Required, with no default: Argo CD is always self-hosted, so there is no
+    # public instance to fall back to.
+    required: true
+    # No scheme or path: the value becomes a network rule, an inject domain and
+    # ARGOCD_SERVER. A port is allowed for a server that is not on 443.
+    pattern: '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
+    description: Hostname of the Argo CD server, without a scheme or path (for example argocd.example.com)
+    # The CLI reads its server address from this variable, so no
+    # `argocd login` and no seeded config file are needed.
+    env: ARGOCD_SERVER
+  version:
+    # Bumping argocd is a three-part edit: this default and both digests in
+    # argocd.dockerfile, from the release's cli_checksums.txt. (iconUrl above
+    # is pinned to a tag too, but any tag that has the logo will do.)
+    default: "3.6.7"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: argocd CLI release to install
+    buildArg: ARGOCD_VERSION
+
+provides: ["argocd@${{ kit.args.version }}"]
+
+capabilities:
+  # The Argo CD server is the only destination. The CLI ships in the overlay,
+  # so there is no install phase. The Git and Helm repositories an Application
+  # points at are fetched by Argo CD's repo-server, not by this sandbox, so
+  # they are deliberately absent.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - ${{ kit.args.host }}
+
+  # Not optional: every server command needs a token.
+  - type: com.docker.sandbox/credential@1
+    description: Argo CD API token for a local account or project role. Stored on the host; the sandbox only sees a placeholder and the proxy injects the real value on requests to the server.
+    config:
+      service: argocd
+      phase: runtime
+      apiKey:
+        name: ARGOCD_AUTH_TOKEN
+        proxyManaged: true
+        inject:
+          - domain: ${{ kit.args.host }}
+            # `token`, NOT `Authorization: Bearer`. The CLI sends its token as
+            # gRPC metadata named `token`, which over gRPC-Web is an HTTP
+            # header of that name, and the server reads that header before it
+            # looks at Authorization. Injecting Authorization would leave the
+            # sentinel in `token`, where it wins, and every call would fail as
+            # unauthenticated. See README, "How auth works".
+            header: token
+            format: "%s"
+
+  # Inline `content:` because the body names the host arg, which a staged
+  # contentFile would not expand.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      content: |
+        ## Argo CD
+
+        The `argocd` CLI is installed and already authenticated against
+        `${{ kit.args.host }}`. Do not run `argocd login`.
+
+        `ARGOCD_AUTH_TOKEN` holds a sentinel, not the real token: the sandbox
+        proxy swaps in the real one on requests to that host only. Do not print,
+        change or unset it.
+
+        Start read-only:
+
+            argocd account get-user-info
+            argocd app list
+            argocd app get <app>
+            argocd app diff <app>
+            argocd app history <app>
+
+        `argocd app diff` exits 1 when it finds a difference. That is a result,
+        not a failure.
+
+        `argocd app sync`, `rollback`, `set` and `delete` change a live cluster.
+        Run them only when the user asked for that change, and show the diff
+        first. Prefer changing the Git source over `argocd app set`, which
+        drifts from Git.
+
+        A `PermissionDenied` error means the token's role does not allow the
+        action. Report it; do not look for a way around it.
+
+        The REST API is not authenticated from here. For machine-readable output
+        use `argocd ... -o json` instead of curl.
+
+        There is no kubeconfig here, so `argocd --core` and
+        `argocd admin` commands that read a cluster will not work.
