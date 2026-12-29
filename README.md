@@ -56,7 +56,7 @@ There are two kinds:
 | `workload` | The whole environment: the image the sandbox boots from, including the agent. Replaces v2's `kind: sandbox`. | A full root filesystem. A workload **must** have a recipe. |
 | `mixin` | A delta layered onto a workload: extra tools, credentials, hooks, egress. | An overlay (`FROM scratch`), or no recipe at all for a declaration-only kit. |
 
-This repo ships **34 workloads and 78 mixins**. Every workload except `openhands-canvas` and `shell` has a `-mixin` sibling declaring the same capabilities in overlay form, so an agent can either *be* the sandbox or be layered onto one; the remaining 46 mixins are standalone tools and integrations. See the [Kit index](#kit-index).
+This repo ships **34 workloads and 79 mixins**. Every workload except `openhands-canvas` and `shell` has a `-mixin` sibling declaring the same capabilities in overlay form, so an agent can either *be* the sandbox or be layered onto one; the remaining 47 mixins are standalone tools and integrations. See the [Kit index](#kit-index).
 
 ## Anatomy of a kit
 
@@ -421,6 +421,7 @@ Buildable kits are listed by `scripts/discover-kits.sh`. Entries marked DHI cata
 | --- | --- | --- |
 | [`aidlc-claude`](./aidlc-claude) | `claude-bedrock` | AWS AI-DLC starter: a pinned Bun and the aidlc-workflows Claude harness |
 | [`anchorbrowser`](./anchorbrowser) | — | Anchor cloud browsers: hosted MCP servers, skills and a proxy-managed API key |
+| [`argocd`](./argocd) | — | The Argo CD CLI against your server, with a proxy-managed API token |
 | [`claude-acp`](https://github.com/docker-hardened-images/catalog/tree/main/image/claude-acp) (DHI catalog) | `claude` | The Claude ACP adapter over stdio |
 | [`claude-bedrock-mixin`](./claude-bedrock-mixin) | `claude`, `deb/jq` | Claude Code on Amazon Bedrock with the AWS profile stored on the host |
 | [`claude-mem`](./claude-mem) | `claude` | Persistent memory across Claude Code sessions, in SQLite + FTS5 |
