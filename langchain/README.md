@@ -1,6 +1,6 @@
 # langchain - LangChain / LangGraph
 
-A mixin kit that installs [LangChain](https://github.com/langchain-ai/langchain) and [LangGraph](https://github.com/langchain-ai/langgraph) in an isolated Python virtual environment, so an agent can build and run graph-based LLM workflows inside the sandbox. Proxy-mediated auth for every model provider LangChain's own `init_chat_model("<provider>:<model>")` helper resolves by name.
+A mixin kit that installs [LangChain](https://github.com/langchain-ai/langchain) and [LangGraph](https://github.com/langchain-ai/langgraph) in an isolated Python virtual environment, so an agent can build and run graph-based LLM workflows inside the sandbox. Proxy-mediated auth for every model provider LangChain's own `init_chat_model("<provider>:<model>")` helper resolves by name, plus OpenRouter via LangChain's OpenAI integration.
 
 Pairs with any base agent - this kit adds a Python framework to call out to an LLM provider, rather than being an agent CLI itself.
 
@@ -19,7 +19,7 @@ sbx run --kit ./langchain/ claude
 
 ## How auth works
 
-The kit declares one credential per provider LangChain names first-class in `init_chat_model`: Anthropic, OpenAI, Google (Gemini), Mistral, Groq, Cohere, DeepSeek, Fireworks, and OpenRouter. None is required - set only the ones you actually use:
+The kit declares one credential per provider LangChain names first-class in `init_chat_model` - Anthropic, OpenAI, Google (Gemini), Mistral, Groq, Cohere, DeepSeek, Fireworks - plus a ninth for OpenRouter, which is *not* one of `init_chat_model`'s named providers (see "Using OpenRouter" below). None is required - set only the ones you actually use:
 
 ```console
 sbx secret set anthropic
@@ -28,6 +28,21 @@ sbx secret set openai
 ```
 
 Each credential is `proxyManaged`: the sandbox never sees the real key, only a sentinel environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) that the sbx proxy overwrites on the wire for the matching provider domain - same mechanism, same credential list shape, as the `crush` kit in this repo. Because the env var names match what each provider's own SDK (and therefore LangChain's integration package) already reads, there is no LangChain-specific config step.
+
+### Using OpenRouter
+
+OpenRouter is wired for the same proxy-mediated auth as every other provider, but it is not in LangChain's `init_chat_model` provider list - `init_chat_model("openrouter:<model>")` raises `ValueError: Unsupported model_provider='openrouter'`. Reach it instead through the already-installed `langchain-openai` package, pointed at OpenRouter's OpenAI-compatible endpoint:
+
+```python
+import os
+from langchain_openai import ChatOpenAI
+
+model = ChatOpenAI(
+    model="<model>",
+    base_url="https://openrouter.ai/api/v1",
+    api_key=os.environ["OPENROUTER_API_KEY"],
+)
+```
 
 ## What it installs
 

@@ -66,7 +66,10 @@ capabilities:
           - "api.fireworks.ai:443"
           - "openrouter.ai:443"
 
-  # One entry per provider LangChain's init_chat_model names first-class.
+  # One entry per provider LangChain's init_chat_model names first-class,
+  # plus a ninth for OpenRouter -- OpenRouter is NOT one of init_chat_model's
+  # named providers; it's reached through langchain-openai's ChatOpenAI with
+  # a custom base_url instead (see README, "Using OpenRouter").
   # Every apiKey below is a proxy-managed placeholder -- the sandbox never
   # sees the real key, only a sentinel the proxy swaps out on the wire for
   # the matching domain. All optional, since a user only sets the providers
@@ -194,9 +197,16 @@ capabilities:
             LANGGRAPH_VERSION=0.6.8
             python3 -m venv /opt/langchain
             /opt/langchain/bin/python -m pip install --upgrade pip setuptools wheel
+            # langchain-core<1.0 is pinned explicitly (not left to transitive
+            # resolution): the langchain-<provider> integration packages moved
+            # to a 1.x line requiring langchain-core>=1.0, incompatible with
+            # langchain==0.3.27 (needs core 0.3.x). Without this constraint pip
+            # must backtrack through dozens of incompatible provider-package
+            # releases per package to land on a compatible one.
             /opt/langchain/bin/python -m pip install \
               "langchain==${LANGCHAIN_VERSION}" \
               "langgraph==${LANGGRAPH_VERSION}" \
+              "langchain-core<1.0" \
               langchain-anthropic langchain-openai langchain-google-genai \
               langchain-mistralai langchain-groq langchain-cohere langchain-fireworks
             # importlib.metadata, not module.__version__: langgraph doesn't set
@@ -286,10 +296,17 @@ capabilities:
         Set any of these on the host and the sbx proxy injects it on outbound
         requests to the matching provider -- no key ever lives in the sandbox:
         `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`,
-        `GROQ_API_KEY`, `COHERE_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`,
-        `OPENROUTER_API_KEY`. These are exactly the providers LangChain's own
+        `GROQ_API_KEY`, `COHERE_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`.
+        These are exactly the providers LangChain's own
         `init_chat_model("<provider>:<model>")` helper resolves by name, so a
-        script can switch providers with a one-line string change.
+        script can switch between them with a one-line string change.
+
+        `OPENROUTER_API_KEY` is also proxy-injected, but OpenRouter is not one
+        of `init_chat_model`'s named providers -- `init_chat_model("openrouter:...")`
+        raises `ValueError`. Reach it instead through `langchain-openai`
+        (already installed), pointed at OpenRouter's OpenAI-compatible endpoint:
+        `ChatOpenAI(model="<model>", base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["OPENROUTER_API_KEY"])`.
 
         `~/runbooks/hello_graph.py` is a minimal two-node LangGraph app
         (`langgraph`'s `StateGraph`) you can run or copy as a starting point:
