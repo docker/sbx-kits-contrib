@@ -43,6 +43,7 @@ capabilities:
           - "marketplace.visualstudio.com"
           - "*.vscode-cdn.net"
           - "*.gallerycdn.vsassets.io"
+          - "*.gallery.vsassets.io"
   - type: com.docker.sandbox/agent-context@1
     config:
       content: |
