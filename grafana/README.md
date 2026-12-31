@@ -100,6 +100,7 @@ The token is optional. Without a stored `grafana` secret the kit still starts, a
 ## Limits
 
 - **The proxy does not add a token for a local Grafana.** The kit appends `host.docker.internal` to `NO_PROXY` at shell start so that host traffic bypasses the sandbox proxy. Use anonymous access locally.
+- **A token needs `scheme=https`.** By default sbx does not add credentials to plain HTTP requests, so the token is not sent.
 - **A local Grafana must be on port 3000.** The sandbox checks `host.docker.internal:3000` as `localhost:3000`, so the kit allows that port by name. Another local port is blocked unless you allow it yourself.
 - **Port 3000 on the host is always allowed,** even when `host` points at another Grafana, because a network rule cannot depend on an argument.
 - **One Grafana per sandbox.** Use a second sandbox for a second instance.
