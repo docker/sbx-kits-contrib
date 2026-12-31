@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Print a quick health report for the wired Grafana instance.
 
-Ships with the sbx-kits-grafana kit. Uses the grafana-client library that the
-kit installs and reads GRAFANA_URL / GRAFANA_SERVICE_ACCOUNT_TOKEN from the
-environment the kit sets up, so it works against the local, cloud, or oss kit
-with no arguments.
+Ships with the grafana kit. Uses the grafana-client library that the kit
+installs and the address the kit was given, so it works against a local,
+self-hosted or Grafana Cloud instance with no arguments.
 
 Usage (inside the sandbox):
     python3 ~/runbooks/grafana_report.py
@@ -21,16 +20,23 @@ for var in ("NO_PROXY", "no_proxy"):
 
 from grafana_client import GrafanaApi
 
-url = os.environ.get("GRAFANA_URL", "http://host.docker.internal:3000")
+# GRAFANA_URL is set by the login shell. Outside one, build it from the parts.
+url = os.environ.get("GRAFANA_URL") or "{}://{}{}".format(
+    os.environ.get("GRAFANA_SCHEME", "http"),
+    os.environ.get("GRAFANA_HOST", "host.docker.internal:3000"),
+    os.environ.get("GRAFANA_PATH", ""),
+)
 token = os.environ.get("GRAFANA_SERVICE_ACCOUNT_TOKEN") or os.environ.get("GRAFANA_API_KEY")
 
-# A real token authenticates; the "placeholder" the cloud/oss kits ship is
-# rewritten on the wire by the sbx proxy, so pass it through as the credential.
-# The local kit ships no token (anonymous access), so connect without one.
-if token and token != "placeholder":
-    grafana = GrafanaApi.from_url(url=url, credential=token)
+# The kit puts no token in the sandbox: the sbx proxy adds the stored one to
+# requests to the configured host. A token you export yourself is used directly,
+# for example for a local Grafana, which the proxy does not sit in front of.
+# grafana-client joins paths onto the URL as is, so a subpath needs its slash.
+api_url = url.rstrip("/") + "/"
+if token:
+    grafana = GrafanaApi.from_url(url=api_url, credential=token)
 else:
-    grafana = GrafanaApi.from_url(url=url)
+    grafana = GrafanaApi.from_url(url=api_url)
 
 
 def main():
@@ -60,8 +66,8 @@ if __name__ == "__main__":
     except Exception as exc:  # noqa: BLE001 - surface a friendly hint, not a traceback
         print(f"Could not reach Grafana at {url}: {exc}", file=sys.stderr)
         print(
-            "Check that GRAFANA_URL points at your instance and, for cloud/oss, "
-            "that you stored a token with `sbx secret set -g grafana`.",
+            "Check the kit's host and scheme arguments and, if your Grafana needs a "
+            "token, that you stored one on the host with `sbx secret set grafana`.",
             file=sys.stderr,
         )
         sys.exit(1)

@@ -1,14 +1,49 @@
 # syntax=docker/sandbox-kit:3
-# Docker Sandboxes kit: the Grafana MCP server (mcp-grafana) wired to a local
-# Grafana on the host. Usage and design notes: see README.md.
+# Docker Sandboxes kit: the Grafana MCP server (mcp-grafana) wired to one
+# Grafana, local by default, self-hosted or Grafana Cloud by argument. Usage
+# and design notes: see README.md.
 schemaVersion: "3"
 kind: mixin
-version: "1.0.0"
-displayName: Grafana (local)
-description: Adds the official Grafana MCP server (mcp-grafana) plus the grafana-client Python library to an agent, pre-wired to a local Grafana on the host - no cloud account, no API token.
+version: "${{ kit.args.version }}"
+displayName: Grafana
+description: Adds the official Grafana MCP server (mcp-grafana) plus the grafana-client Python library to an agent. Uses a local Grafana on the host by default, with no token. Point it at a self-hosted Grafana or Grafana Cloud with arguments; the service account token stays on the host.
 sourceUrl: https://github.com/grafana/mcp-grafana
 licenses:
   - Apache-2.0
+
+# The address is split because a host is what the allow list and the inject
+# rule match on, and an argument cannot be taken apart again. The defaults add
+# up to the local address this kit has always used.
+#
+# Each part is exported raw. The profile.d drop-in in grafana.dockerfile joins
+# them into GRAFANA_URL, which `env:` cannot do.
+args:
+  host:
+    # A bare host with an optional port: it becomes a network rule and an
+    # inject domain as well as part of the URL.
+    default: "host.docker.internal:3000"
+    pattern: '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
+    description: Grafana host, with a port if it is not the scheme's default. No scheme or path (for example grafana.example.com or mystack.grafana.net)
+    env: GRAFANA_HOST
+  scheme:
+    default: "http"
+    enum: [http, https]
+    description: URL scheme. Use https for Grafana Cloud and any Grafana behind TLS
+    env: GRAFANA_SCHEME
+  path:
+    default: ""
+    pattern: '^(/[A-Za-z0-9._~-]+)*$'
+    description: Subpath, only if Grafana is served under one (for example /grafana). No trailing slash
+    env: GRAFANA_PATH
+  version:
+    # Bumping mcp-grafana is a three-part edit: this default and both digests
+    # in grafana.dockerfile.
+    default: "1.0.0"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: mcp-grafana release to install
+    buildArg: MCP_GRAFANA_VERSION
+
+provides: ["mcp-grafana@${{ kit.args.version }}"]
 
 capabilities:
   # MIGRATION NOTE: the pinned mcp-grafana release now ships in the overlay,
@@ -16,12 +51,40 @@ capabilities:
   # grants. The Python client remains a create-time install because it must use
   # the composed workload's Python interpreter and system package location;
   # copying those paths from a build image would not be portable across bases.
+  #
+  # The default keeps its port: host.docker.internal is the host itself, and
+  # without the port the grant would cover everything listening there.
   - type: com.docker.sandbox/network-policy@1
     config:
       install:
         allow:
           - pypi.org
           - files.pythonhosted.org
+      runtime:
+        allow:
+          - ${{ kit.args.host }}
+          # sbx checks host.docker.internal:3000 as localhost:3000, so the
+          # default host needs this rule too. A rule cannot depend on an
+          # argument, so it is granted whatever `host` is.
+          - "localhost:3000"
+
+  # Optional: a local Grafana with anonymous access needs no token, and that is
+  # the default.
+  #
+  # Inject-only, so no `name`. The proxy adds the header by itself, and naming
+  # a variable would plant a sentinel that a local Grafana receives as is,
+  # because host.docker.internal bypasses the proxy.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Grafana service account token, for a self-hosted Grafana or Grafana Cloud. Stored on the host; the proxy adds it to requests to the configured host. Not needed for a local Grafana with anonymous access.
+    config:
+      service: grafana
+      phase: runtime
+      apiKey:
+        inject:
+          - domain: ${{ kit.args.host }}
+            header: Authorization
+            format: "Bearer %s"
 
   - type: com.docker.sandbox/lifecycle@1
     config:
@@ -33,10 +96,12 @@ capabilities:
           env: [HTTP_PROXY, HTTPS_PROXY]
           description: Install the grafana-client Python library (used by the runbooks and for shell verification)
       startup:
+        # The URL is written into the registration, so the server does not
+        # depend on the agent having been started from a login shell.
         - command:
             - sh
             - -c
-            - command -v claude >/dev/null 2>&1 && claude mcp add grafana -- /home/agent/.local/bin/mcp-grafana >/dev/null 2>&1 || true
+            - command -v claude >/dev/null 2>&1 && claude mcp add grafana -e GRAFANA_URL='${{ kit.args.scheme }}://${{ kit.args.host }}${{ kit.args.path }}' -- /home/agent/.local/bin/mcp-grafana >/dev/null 2>&1 || true
           user: "1000"
           description: Register mcp-grafana with the Claude agent (best-effort; no-op elsewhere)
       files:
@@ -48,7 +113,7 @@ capabilities:
                   "command": "/home/agent/.local/bin/mcp-grafana",
                   "args": [],
                   "env": {
-                    "GRAFANA_URL": "http://host.docker.internal:3000"
+                    "GRAFANA_URL": "${{ kit.args.scheme }}://${{ kit.args.host }}${{ kit.args.path }}"
                   }
                 }
               }
@@ -57,6 +122,27 @@ capabilities:
           overwrite: false
           description: Portable MCP server definition - copy into any agent that reads an mcpServers block
 
+  # Inline `content:` because the body names the address, which a staged
+  # contentFile would not expand.
   - type: com.docker.sandbox/agent-context@1
     config:
-      contentFile: ./grafana-context.md
+      content: |
+        ## Grafana observability tooling
+
+        The official Grafana MCP server (`mcp-grafana`) is installed at
+        `~/.local/bin/mcp-grafana` and wired to the Grafana at
+        `${{ kit.args.scheme }}://${{ kit.args.host }}${{ kit.args.path }}`. Through it you can search dashboards,
+        list datasources, and run Prometheus/Loki queries. The `grafana-client`
+        Python library is also installed for scripting; see `~/runbooks/` for a
+        working example (`grafana_report.py`).
+
+        If this Grafana needs a token, the sandbox proxy adds it to requests to
+        that host. You will not find it in the environment or in a file, and you
+        do not need to send an `Authorization` header.
+
+        A 401 means no valid token is stored on the host. A 403 means the token's
+        role does not allow the action. Report either one to the user; do not
+        look for another way in.
+
+        Creating or changing dashboards, alert rules and other resources affects
+        everyone who uses this Grafana. Do it only when the user asked for it.

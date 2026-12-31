@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Seed a demo dashboard and generate load so queries return live data.
 
-Ships with the sbx-kits-grafana kit. Designed for the default `local` target,
-where the bundled compose stack runs Grafana + a self-scraping Prometheus. It:
+Ships with the grafana kit. Designed for the default local Grafana, with a
+self-scraping Prometheus next to it. It:
 
   1. finds the Prometheus datasource,
   2. creates/overwrites a "sbx-kits-grafana demo" dashboard with a few panels,
@@ -25,13 +25,20 @@ for var in ("NO_PROXY", "no_proxy"):
     if var in os.environ:
         os.environ[var] = ",".join(e for e in os.environ[var].split(",") if e.strip() != "[::1]")
 
-import requests
+# The HTTP library grafana-client itself installs; same API as requests, which
+# the kit does not install.
+import niquests as requests
 from grafana_client import GrafanaApi
 
-GRAFANA_URL = os.environ.get("GRAFANA_URL", "http://host.docker.internal:3000")
+# GRAFANA_URL is set by the login shell. Outside one, build it from the parts.
+GRAFANA_URL = os.environ.get("GRAFANA_URL") or "{}://{}{}".format(
+    os.environ.get("GRAFANA_SCHEME", "http"),
+    os.environ.get("GRAFANA_HOST", "host.docker.internal:3000"),
+    os.environ.get("GRAFANA_PATH", ""),
+)
 TOKEN = os.environ.get("GRAFANA_SERVICE_ACCOUNT_TOKEN") or os.environ.get("GRAFANA_API_KEY")
 
-# Prometheus lives next to Grafana in the bundled compose stack (port 9090).
+# Prometheus is expected next to Grafana, on port 9090.
 # Derive its URL from the Grafana host unless PROM_URL overrides it.
 def _default_prom_url():
     parts = urlsplit(GRAFANA_URL)
@@ -40,10 +47,12 @@ def _default_prom_url():
 
 PROM_URL = os.environ.get("PROM_URL", _default_prom_url())
 
-if TOKEN and TOKEN != "placeholder":
-    grafana = GrafanaApi.from_url(url=GRAFANA_URL, credential=TOKEN)
+# grafana-client joins paths onto the URL as is, so a subpath needs its slash.
+API_URL = GRAFANA_URL.rstrip("/") + "/"
+if TOKEN:
+    grafana = GrafanaApi.from_url(url=API_URL, credential=TOKEN)
 else:
-    grafana = GrafanaApi.from_url(url=GRAFANA_URL)
+    grafana = GrafanaApi.from_url(url=API_URL)
 
 
 def find_prometheus_datasource():
@@ -51,8 +60,7 @@ def find_prometheus_datasource():
         if ds.get("type") == "prometheus":
             return ds
     raise RuntimeError(
-        "No Prometheus datasource found. Start the compose stack on the host: "
-        "docker compose -f compose/docker-compose.yml up -d"
+        "No Prometheus datasource found. Add one to this Grafana first."
     )
 
 
@@ -145,7 +153,7 @@ def main():
     print(f"Done: {ok}/{n} queries succeeded.")
     print(f"\nOpen {dash_url} on your host - panels refresh every 5s.")
     if ok == 0:
-        print("(No queries reached Prometheus; is the compose stack up on the host?)",
+        print("(No queries reached Prometheus; is it running on the host?)",
               file=sys.stderr)
 
 
@@ -154,6 +162,5 @@ if __name__ == "__main__":
         main()
     except Exception as exc:  # noqa: BLE001 - friendly hint, not a traceback
         print(f"Failed: {exc}", file=sys.stderr)
-        print("Check GRAFANA_URL and that the compose stack is running on the host "
-              "(docker compose -f compose/docker-compose.yml up -d).", file=sys.stderr)
+        print("Check that Grafana and Prometheus are running on the host.", file=sys.stderr)
         sys.exit(1)
