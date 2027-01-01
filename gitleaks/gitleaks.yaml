@@ -1,0 +1,34 @@
+# syntax=docker/sandbox-kit:3
+# Docker Sandboxes kit: the Gitleaks secret scanner as an overlay mixin.
+# Usage and design notes: see README.md.
+schemaVersion: "3"
+kind: mixin
+version: "${{ kit.args.version }}"
+displayName: Gitleaks
+description: Installs the Gitleaks secret scanner, so agents can check files, staged changes and git history for hardcoded secrets. Runs offline, with no account and no network access.
+sourceUrl: https://github.com/gitleaks/gitleaks
+licenses:
+  - MIT
+
+args:
+  version:
+    # Bumping gitleaks is a three-part edit: this default and both digests in
+    # gitleaks.dockerfile, from the release's checksums file.
+    default: "8.30.1"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: gitleaks release to install
+    buildArg: GITLEAKS_VERSION
+
+provides: ["gitleaks@${{ kit.args.version }}"]
+
+# No `requires`: gitleaks is one static binary. `gitleaks git` runs the `git`
+# command, which every sandbox workload already carries.
+
+capabilities:
+  # No network-policy@1, on purpose. The binary ships in the overlay, its rules
+  # are compiled in, and a scan makes no requests. An absent policy grants
+  # nothing, so this kit adds no way out for the secrets it finds.
+
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      contentFile: ./gitleaks-context.md
