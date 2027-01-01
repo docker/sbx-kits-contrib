@@ -1,0 +1,67 @@
+# syntax=docker/sandbox-kit:3
+# Docker Sandboxes kit: a local Valkey server that starts with the sandbox.
+# Usage and design notes: see README.md.
+schemaVersion: "3"
+kind: mixin
+version: "${{ kit.args.version }}"
+displayName: Valkey
+description: Runs a local Valkey server inside the sandbox, ready on 127.0.0.1:6379, for building and testing apps that use Valkey or Redis. No account, no Docker and no network access needed.
+sourceUrl: https://github.com/valkey-io/valkey
+licenses:
+  - BSD-3-Clause
+
+args:
+  port:
+    default: "6379"
+    pattern: '^[1-9][0-9]{3,4}$'
+    description: Port the server listens on, inside the sandbox only (1024 to 65535)
+    env: VALKEY_PORT
+  version:
+    # Bumping valkey is a three-part edit: this default, and the image digest
+    # and license checksum in valkey.dockerfile.
+    default: "9.2.2"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Valkey release to install
+    buildArg: VALKEY_VERSION
+
+provides: ["valkey@${{ kit.args.version }}"]
+
+# The server links against these two libraries from the base. Naming them turns
+# a base without them into a composition error instead of a failed start.
+requires: ["deb/libssl3t64", "deb/libsystemd0"]
+
+capabilities:
+  # No network-policy@1: the server ships in the overlay and makes no requests.
+  # No port@1 either: it listens on loopback only, with no password.
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # In the foreground, so the server is ready before the agent starts.
+        # It takes well under a second with an empty data directory.
+        - command: [sh, /usr/local/share/valkey/start.sh]
+          user: "1000"
+          env: [VALKEY_PORT]
+          description: Start the Valkey server and wait until it answers
+
+  # Inline `content:` because the body names the port arg, which a staged
+  # contentFile would not expand.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      content: |
+        ## Valkey
+
+        A Valkey server (compatible with Redis clients) is running in this
+        sandbox at `127.0.0.1:${{ kit.args.port }}`, with no password. Connect with
+        `redis://127.0.0.1:${{ kit.args.port }}`, or from the shell:
+
+            valkey-cli -p ${{ kit.args.port }} ping
+
+        Use `valkey-cli`; `redis-cli` is not installed. Install a client library
+        from your project's own package manager.
+
+        Data is kept when the sandbox restarts and deleted when it is removed.
+        Use it for development and tests, not as the only copy of anything.
+
+        If it does not answer, read `~/.local/share/valkey/valkey.log`, then start
+        it again with `sh /usr/local/share/valkey/start.sh`.
